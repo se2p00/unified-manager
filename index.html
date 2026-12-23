@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="artifact-type" content="dashboard">
+  <meta name="design-style" content="vitals">
+  <title>가계부 · 주방·생활 재고 통합관리센터</title>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Figtree:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div>
+        <h1 class="app-title">가계부 · 주방·생활 재고 통합관리센터</h1>
+        <div class="app-subtitle" id="periodBanner">운영기간: 2026-12-15 ~ 2027-01-14 (잔여 0일)</div>
+        <div class="app-subtitle time-status-bar" id="timeStatusBanner">현재 시각 --:-- · 최종 업데이트 --:--</div>
+      </div>
+      <div class="header-actions">
+        <span class="role-pill" id="headerRoleBadge">권한: 어드민</span>
+        <button type="button" class="btn btn-sm btn-outline" id="themeToggleBtn" onclick="toggleTheme()">다크모드</button>
+      </div>
+    </header>
+
+    <nav class="tab-bar" role="tablist" aria-label="주요 메뉴">
+      <button type="button" class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">대시보드</button>
+      <button type="button" class="tab-btn" data-tab="grocery" onclick="switchTab('grocery')">식자재·생활</button>
+      <button type="button" class="tab-btn" data-tab="analytics" onclick="switchTab('analytics')">분석</button>
+      <button type="button" class="tab-btn" data-tab="data" onclick="switchTab('data')">데이터관리</button>
+      <button type="button" class="tab-btn" data-tab="settings" onclick="switchTab('settings')">설정</button>
+    </nav>
+
+    <main>
+      <section class="tab-panel active" id="tab-dashboard">
+        <div class="card-stack" id="stack-dashboard"></div>
+      </section>
+      <section class="tab-panel" id="tab-grocery">
+        <div class="card-stack" id="stack-grocery"></div>
+      </section>
+      <section class="tab-panel" id="tab-analytics">
+        <div class="card-stack" id="stack-analytics"></div>
+      </section>
+      <section class="tab-panel" id="tab-data">
+        <div class="card-stack" id="stack-data"></div>
+      </section>
+      <section class="tab-panel" id="tab-settings">
+        <div class="card-stack" id="stack-settings"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toastBox" role="status" aria-live="polite"></div>
+
+    <script src="js/store.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ui-common.js"></script>
+  <script src="js/ui-grocery.js"></script>
+  <script src="js/ui-features.js"></script>
+  <script src="js/cloud.js"></script>
+  <script src="js/ui-render.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
