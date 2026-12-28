@@ -1,48 +1,572 @@
-function updateQuickPreview() {
-  const inp = document.querySelector('[data-ref="quickTxInput"]');
-  const prev = document.querySelector('[data-ref="quickTxPreview"]');
-  if (!inp || !prev) return;
-  const val = inp.value.trim();
-  if (!val) {
-    prev.style.display = 'none';
-    return;
-  }
-  const res = parseFlexibleQuickInput(val);
-  prev.style.display = 'block';
-  if (res.error) {
-    prev.textContent = res.error;
-  } else if (res.kind === 'correct') {
-    prev.textContent = `잔액 정정: ${res.pool.name} → ${fmtWon(res.amount)}`;
-  } else if (res.kind === 'transfer') {
-    prev.textContent = `계좌 이체: ${res.fromPool.name} → ${res.toPool.name} (${fmtWon(res.amount)})`;
-  } else if (res.kind === 'batch_tx') {
-    const summary = res.txs.slice(0, 3).map(t => `[${t.poolName}] ${t.type} ${fmtWon(t.amount)}`).join(' · ');
-    prev.textContent = `📦 일괄 거래 ${res.txs.length}건 인식됨: ${summary}${res.txs.length > 3 ? ` 외 ${res.txs.length - 3}건` : ''}`;
-  } else if (res.kind === 'tx') {
-    const datePrefix = res.date ? `${res.date}${res.time ? ' ' + res.time : ''} · ` : '';
-    prev.textContent = `${res.type} 인식: ${datePrefix}[${res.poolName}] ${fmtWon(res.amount)} · ${res.desc}${res.isGrocery ? ' → 저장 후 구입 품목 드로어 자동 오픈' : ''}`;
+let globalQuickOpen = false;
+let quickInputText = '';
+let quickParsedCache = null;
+
+function toggleGlobalQuickBar() {
+  if (isViewer()) { showToast('뷰어 모드에서는 간편 입력을 사용할 수 없습니다.'); return; }
+  globalQuickOpen = !globalQuickOpen;
+  renderGlobalQuickPanel();
+  if (globalQuickOpen) {
+    setTimeout(() => {
+      const el = document.getElementById('globalQuickInput');
+      if (el) el.focus();
+    }, 30);
   }
 }
 
-function submitQuickTx() {
-  if (!isAdmin()) { showToast('어드민 권한에서만 거래를 입력할 수 있습니다.'); return; }
-  const inp = document.querySelector('[data-ref="quickTxInput"]');
-  if (!inp) return;
-  const raw = inp.value.trim() || '입출금 4.5만 장보기';
-  const cmd = parseFlexibleQuickInput(raw);
+function renderQuickDrawerHtml() {
+  if (!quickDrawer) return '';
+  return `
+    <div class="drawer-box" id="quickGroceryDrawer">
+      <div class="row-between" style="margin-bottom:var(--space-sm);">
+        <strong>장보기 품목 즉시 등록 (${escHtml(quickDrawer.txDesc)} · ${fmtWon(quickDrawer.txAmount)})</strong>
+        <button type="button" class="btn btn-sm btn-sub" onclick="closeQuickDrawer()">닫기</button>
+      </div>
+      <div class="row" style="margin-bottom:var(--space-sm);">
+        <div class="field-group" style="width:170px;">
+          <label class="field-label">입고일 기준 (장보기일)</label>
+          <input class="input input-sm" type="date" value="${escHtml(quickDrawer.stockedDate)}" onchange="quickDrawer.stockedDate=this.value; updateDrawerPreview()">
+        </div>
+        <span class="muted" style="padding-top:18px;">보관유형별 기본 기한(냉동+180일, 냉장+7일, 냉장해동+3일)이 자동 적용됩니다.</span>
+      </div>
+      <div class="field-group">
+        <label class="field-label">텍스트 여러 건 일괄 입력 (품목명 수량 보관유형 금액 +유통기한일수, 줄바꿈 또는 쉼표 구분)</label>
+        <textarea class="input" data-ref="drawerBulkTextarea" rows="3" oninput="quickDrawer.bulkText=this.value; updateDrawerPreview()" placeholder="대패 삼겹살 600g 냉동 12900원&#10;유기농 우유 900ml 냉장 3800원&#10;깐 양파 1망 실온 2900원">${escHtml(quickDrawer.bulkText)}</textarea>
+      </div>
+      <div class="preview-strip" data-ref="drawerBulkPreview" style="margin-top:var(--space-xs);"></div>
+      <div class="row" style="margin-top:var(--space-sm); margin-bottom:var(--space-md);">
+        <button type="button" class="btn btn-sm" onclick="saveDrawerBulkItems()">텍스트 일괄 품목 저장</button>
+      </div>
 
-  if (cmd.error) {
-    showToast(cmd.error);
+      <div style="border-top:1px solid var(--outline-variant); padding-top:var(--space-sm);">
+        <div class="field-label" style="margin-bottom:var(--space-xs);">또는 개별 품목 입력</div>
+        <div class="row">
+          <div class="field-group" style="flex:1; min-width:140px;">
+            <label class="field-label">품목명</label>
+            <input class="input input-sm" value="${escHtml(quickDrawer.singleName)}" oninput="quickDrawer.singleName=this.value" placeholder="예: 유기농 계란">
+          </div>
+          <div class="field-group" style="width:80px;">
+            <label class="field-label">수량</label>
+            <input class="input input-sm" type="number" step="any" value="${quickDrawer.singleQtyNum}" oninput="quickDrawer.singleQtyNum=this.value">
+          </div>
+          <div class="field-group" style="width:80px;">
+            <label class="field-label">단위</label>
+            <input class="input input-sm" value="${escHtml(quickDrawer.singleQtyUnit)}" oninput="quickDrawer.singleQtyUnit=this.value">
+          </div>
+          <div class="field-group" style="width:110px;">
+            <label class="field-label">보관유형</label>
+            <select class="input input-sm" onchange="quickDrawer.singleStorage=this.value; quickDrawer.singleExpiry=defaultExpiryByStorage(this.value, quickDrawer.stockedDate); renderAll()">
+              ${['냉동', '냉장', '냉장해동', '실온'].map(s => `<option value="${s}" ${quickDrawer.singleStorage === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-group" style="width:120px;">
+            <label class="field-label">품목유형</label>
+            <select class="input input-sm" onchange="quickDrawer.singleCategory=this.value">
+              ${state.itemCategories.filter(c => c.kind !== 'equipment').map(c => `<option value="${escHtml(c.name)}" ${quickDrawer.singleCategory === c.name ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-group" style="width:110px;">
+            <label class="field-label">금액(원)</label>
+            <input class="input input-sm" type="number" value="${quickDrawer.singlePrice}" oninput="quickDrawer.singlePrice=this.value">
+          </div>
+          <div class="field-group" style="width:145px;">
+            <label class="field-label">소비기한</label>
+            <input class="input input-sm" type="date" value="${escHtml(quickDrawer.singleExpiry)}" oninput="quickDrawer.singleExpiry=this.value">
+          </div>
+        </div>
+        <div class="action-bar">
+          <div class="action-bar-left">
+            <button type="button" class="btn btn-sm btn-danger" onclick="closeQuickDrawer()">삭제(폐기)</button>
+          </div>
+          <div class="action-bar-right">
+            <button type="button" class="btn btn-sm btn-sub" onclick="closeQuickDrawer()">취소</button>
+            <button type="button" class="btn btn-sm" onclick="saveDrawerSingleItem()">개별 품목 저장</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderQuickInputCoreHtml(scope) {
+  const inputId = scope === 'global' ? 'globalQuickInput' : 'quickTxInput';
+  const drawerHtml = (scope === 'global' && globalQuickOpen) || (scope === 'dash' && !globalQuickOpen)
+    ? renderQuickDrawerHtml()
+    : '';
+  return `
+    <div class="${isViewer() ? 'viewer-hidden' : ''}">
+      <div class="row">
+        <div class="field-group" style="flex:1; min-width:220px;">
+          <label class="field-label" for="${inputId}">거래 · 이체 · 풀(+/-/정정) · 멀티풀 블록 · 전체 스냅샷 붙여넣기</label>
+          <textarea class="input" id="${inputId}" data-quick-input="${scope}" rows="2" placeholder="예: 입출금 4.5만 장보기 / 이체 입출금 토스뱅크 5만 / + 비상금(sub) 50만 / 스냅샷 전체 붙여넣기" oninput="syncQuickInputValue(this.value, this)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();submitQuickTx();}" style="resize:vertical; min-height:46px;">${escHtml(quickInputText)}</textarea>
+        </div>
+        <div class="chip-row" style="align-self:flex-end;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="fillSampleGroceryTx()">장보기 샘플</button>
+          <button type="button" class="btn btn-sub btn-sm" onclick="clearQuickInput()">비우기</button>
+          <button type="button" class="btn" onclick="submitQuickTx()">반영 실행</button>
+        </div>
+      </div>
+      <div data-quick-preview="${scope}"></div>
+      ${drawerHtml}
+    </div>
+    ${isViewer() ? '<div class="muted">뷰어 모드에서는 간편 입력이 숨겨집니다.</div>' : ''}
+  `;
+}
+
+function renderGlobalQuickPanel() {
+  const btn = document.getElementById('globalQuickToggleBtn');
+  if (btn) {
+    btn.classList.toggle('viewer-hidden', isViewer());
+    btn.textContent = globalQuickOpen ? '⚡ 간편 입력 닫기' : '⚡ 간편 입력';
+  }
+  const panel = document.getElementById('globalQuickPanel');
+  if (!panel) return;
+  if (!globalQuickOpen || isViewer()) {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
+    return;
+  }
+  panel.style.display = 'block';
+  panel.innerHTML = `
+    <div class="global-quick-head">
+      <div>
+        <strong>⚡ 공통 간편 텍스트 입력기</strong>
+        <span class="muted" style="font-size:0.8rem; margin-left:6px;">어느 탭에서나 거래 · 풀 이체 · 풀 등록/삭제/정정 · 스냅샷 일괄 반영</span>
+      </div>
+      <button type="button" class="btn btn-sm btn-sub" onclick="toggleGlobalQuickBar()">닫기</button>
+    </div>
+    ${renderQuickInputCoreHtml('global')}
+  `;
+  updateQuickPreview();
+  if (quickDrawer) updateDrawerPreview();
+}
+
+function clearQuickInput() {
+  quickInputText = '';
+  quickParsedCache = null;
+  document.querySelectorAll('[data-quick-input]').forEach(el => { el.value = ''; });
+  updateQuickPreview();
+}
+
+function syncQuickInputValue(val, sourceEl) {
+  quickInputText = val;
+  quickParsedCache = null;
+  document.querySelectorAll('[data-quick-input]').forEach(el => {
+    if (el !== sourceEl) el.value = val;
+  });
+  updateQuickPreview();
+}
+
+function setSnapshotPoolResolution(idx, val) {
+  if (!quickParsedCache || quickParsedCache.kind !== 'snapshot') return;
+  const entry = quickParsedCache.pools[idx];
+  if (!entry) return;
+  entry.targetPoolId = val;
+  if (val === '__skip__') entry.action = 'skip';
+  else if (val === '__new__') entry.action = 'create';
+  else entry.action = 'update';
+  updateQuickPreview(true);
+}
+
+function setPoolBatchResolution(idx, val) {
+  if (!quickParsedCache || quickParsedCache.kind !== 'pool_batch') return;
+  const op = quickParsedCache.ops[idx];
+  if (!op) return;
+  op.targetPoolId = val;
+  updateQuickPreview(true);
+}
+
+function setSnapshotResDecision(idx, decision) {
+  if (!quickParsedCache || quickParsedCache.kind !== 'snapshot') return;
+  const r = quickParsedCache.reservations[idx];
+  if (!r) return;
+  r.decision = decision;
+  updateQuickPreview(true);
+}
+
+function buildQuickPreviewHtml(res) {
+  if (!res) return '';
+  if (res.error || res.kind === 'transfer_error' || res.kind === 'pool_error') {
+    return `<div class="preview-strip" style="border-color:var(--error); color:var(--danger-text); background:var(--danger-bg);">${escHtml(res.error)}</div>`;
+  }
+  if (res.kind === 'correct') {
+    return `<div class="preview-strip">잔액 정정: <strong>${escHtml(res.pool.name)}</strong> → ${fmtWon(res.amount)}</div>`;
+  }
+  if (res.kind === 'pool_add') {
+    return `<div class="preview-strip">신규 풀 등록: <strong>${escHtml(res.name)}</strong> (${escHtml(res.poolType)}) · 초기 잔액 ${fmtWon(res.balance)}</div>`;
+  }
+  if (res.kind === 'pool_delete') {
+    return `<div class="preview-strip" style="border-color:var(--warning); background:var(--warning-bg);">풀 삭제 예정: <strong>${escHtml(res.pool.name)}</strong> (${escHtml(res.pool.type)}) — 반영 시 확인 창 표시</div>`;
+  }
+  if (res.kind === 'transfer') {
+    return `<div class="preview-strip">계좌 이체: <strong>${escHtml(res.fromPool.name)}</strong> → <strong>${escHtml(res.toPool.name)}</strong> (${fmtWon(res.amount)})</div>`;
+  }
+  if (res.kind === 'batch_tx') {
+    const summary = res.txs.slice(0, 3).map(t => `[${t.poolName}] ${t.type} ${fmtWon(t.amount)}`).join(' · ');
+    return `<div class="preview-strip">📦 일괄 거래 ${res.txs.length}건 인식됨: ${escHtml(summary)}${res.txs.length > 3 ? ` 외 ${res.txs.length - 3}건` : ''}</div>`;
+  }
+  if (res.kind === 'batch_mixed') {
+    return `<div class="preview-strip">📦 복합 명령 ${res.items.length}건 인식됨 (거래 · 이체 · 풀 명령 일괄 반영)</div>`;
+  }
+  if (res.kind === 'tx') {
+    const datePrefix = res.date ? `${res.date}${res.time ? ' ' + res.time : ''} · ` : '';
+    return `<div class="preview-strip">${res.type} 인식: ${escHtml(datePrefix)}[<strong>${escHtml(res.poolName)}</strong>] ${fmtWon(res.amount)} · ${escHtml(res.desc)}${res.isGrocery ? ' → 저장 후 구입 품목 드로어 자동 오픈' : ''}</div>`;
+  }
+
+  if (res.kind === 'pool_batch') {
+    const addCnt = res.ops.filter(o => o.kind === 'pool_add').length;
+    const delCnt = res.ops.filter(o => o.kind === 'pool_delete').length;
+    const setCnt = res.ops.filter(o => o.kind === 'correct' || o.kind === 'pool_snap_set').length;
+    const unresolvedHtml = res.ops.map((o, idx) => {
+      if (o.kind !== 'pool_snap_set' || (o.resolved && o.resolved.status === 'matched')) return '';
+      const selVal = o.targetPoolId || '__new__';
+      return `
+        <div class="snapshot-diff-row is-warning">
+          <span>미등록/모호 풀: <strong>${escHtml(o.rawName)}(${escHtml(o.poolType)})</strong> (${fmtWon(o.balance)})</span>
+          <select class="input input-sm" style="width:auto;" onchange="setPoolBatchResolution(${idx}, this.value)">
+            <option value="__new__" ${selVal === '__new__' ? 'selected' : ''}>➕ 신규 풀로 등록</option>
+            ${(state.pools || []).map(p => `<option value="${escHtml(p.id)}" ${selVal === p.id ? 'selected' : ''}>연결: ${escHtml(p.name)} (${escHtml(p.type)})</option>`).join('')}
+            <option value="__skip__" ${selVal === '__skip__' ? 'selected' : ''}>⏭️ 건너뛰기</option>
+          </select>
+        </div>
+      `;
+    }).join('');
+    const missingHtml = (res.missingPools && res.missingPools.length > 0)
+      ? `<div class="muted" style="font-size:0.8rem;">ℹ️ 입력에서 누락된 기존 풀(유지됨): ${res.missingPools.map(p => escHtml(p.name)).join(', ')}</div>`
+      : '';
+    return `
+      <div class="snapshot-preview-box">
+        <div class="row-between">
+          <strong>🏦 멀티풀 일괄 처리 인식</strong>
+          <span class="muted" style="font-size:0.82rem;">수정 ${setCnt}건 · 신규 ${addCnt}건 · 삭제 ${delCnt}건</span>
+        </div>
+        ${unresolvedHtml}
+        ${missingHtml}
+        <div class="row" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-sm" onclick="submitQuickTx()">멀티풀 일괄 적용</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (res.kind === 'snapshot') {
+    const newPools = res.pools.filter(p => p.action === 'create').length;
+    const updPools = res.pools.filter(p => p.action === 'update').length;
+    const unresPools = res.pools.filter(p => p.resolved && p.resolved.status === 'unresolved');
+    const newResCnt = res.reservations.filter(r => r.status === 'new').length;
+    const conflictRes = res.reservations.filter(r => r.status === 'conflict');
+    const dupResCnt = res.reservations.filter(r => r.status === 'duplicate').length;
+    const newLogsCnt = res.logs.filter(l => !l.isDuplicate).length;
+    const dupLogsCnt = res.logs.filter(l => l.isDuplicate).length;
+    const newSchedCnt = res.schedules.filter(s => !s.isDuplicate).length;
+
+    const poolMapHtml = unresPools.length === 0 ? '' : `
+      <div class="snapshot-section-block">
+        <div class="field-label" style="margin-bottom:4px;">미등록/모호 풀 연결 선택 (선택 시 별칭 자동 기억)</div>
+        ${res.pools.map((p, idx) => {
+          if (!p.resolved || p.resolved.status === 'matched') return '';
+          const selVal = p.targetPoolId || '__new__';
+          return `
+            <div class="snapshot-diff-row is-warning">
+              <span><strong>${escHtml(p.rawName)}(${escHtml(p.poolType)})</strong> · ${fmtWon(p.balance)}</span>
+              <select class="input input-sm" style="width:auto;" onchange="setSnapshotPoolResolution(${idx}, this.value)">
+                <option value="__new__" ${selVal === '__new__' ? 'selected' : ''}>➕ 신규 풀로 등록</option>
+                ${(state.pools || []).map(ep => `<option value="${escHtml(ep.id)}" ${selVal === ep.id ? 'selected' : ''}>연결: ${escHtml(ep.name)} (${escHtml(ep.type)})</option>`).join('')}
+                <option value="__skip__" ${selVal === '__skip__' ? 'selected' : ''}>⏭️ 건너뛰기</option>
+              </select>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    const resDiffHtml = conflictRes.length === 0 ? '' : `
+      <div class="snapshot-section-block">
+        <div class="field-label" style="margin-bottom:4px;">예약 내역 부분 불일치 감지 (건별 선택)</div>
+        ${res.reservations.map((r, idx) => {
+          if (r.status !== 'conflict') return '';
+          return `
+            <div class="snapshot-diff-row is-warning">
+              <div>
+                <strong>${escHtml(r.date)} · ${escHtml(r.title)}</strong>
+                <div class="muted" style="font-size:0.78rem;">변경점: ${r.diffs.map(d => escHtml(d)).join(' / ')}</div>
+              </div>
+              <div class="chip-row">
+                <button type="button" class="btn btn-sm ${r.decision === 'update' ? '' : 'btn-outline'}" onclick="setSnapshotResDecision(${idx}, 'update')">업데이트</button>
+                <button type="button" class="btn btn-sm ${r.decision === 'skip' ? 'btn-danger' : 'btn-outline'}" onclick="setSnapshotResDecision(${idx}, 'skip')">제외</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    const missingHtml = (res.missingPools && res.missingPools.length > 0)
+      ? `<div class="muted" style="font-size:0.8rem;">ℹ️ 스냅샷에 누락된 기존 풀(삭제하지 않고 유지됨): <strong>${res.missingPools.map(p => escHtml(p.name)).join(', ')}</strong></div>`
+      : '';
+
+    return `
+      <div class="snapshot-preview-box">
+        <div class="row-between">
+          <strong>📋 스냅샷 파싱 요약 (${res.periodStart ? `${res.periodStart} ~ ${res.periodEnd}` : res.refYmd})</strong>
+          <button type="button" class="btn btn-sm" onclick="submitQuickTx()">스냅샷 일괄 적용</button>
+        </div>
+        <div style="font-size:0.83rem; line-height:1.55;">
+          • <strong>멀티풀</strong>: 기존 갱신 ${updPools}건 / 신규·선택 ${unresPools.length}건 (누락 유지 ${res.missingPools.length}건)<br>
+          • <strong>예약 내역</strong>: 신규 ${newResCnt}건 · 불일치 ${conflictRes.length}건 · 동일 중복 제외 ${dupResCnt}건<br>
+          • <strong>거래내역</strong>: 신규 추가 ${newLogsCnt}건 (중복 ${dupLogsCnt}건 · 이체 ${res.ignoredTransferLogs}건 자동 제외)<br>
+          • <strong>일정·메모</strong>: 신규 추가 ${newSchedCnt}건
+        </div>
+        ${poolMapHtml}
+        ${resDiffHtml}
+        ${missingHtml}
+      </div>
+    `;
+  }
+  return '';
+}
+
+function updateQuickPreview(preserveCache = false) {
+  const val = quickInputText.trim();
+  const containers = document.querySelectorAll('[data-quick-preview]');
+  if (!val) {
+    quickParsedCache = null;
+    containers.forEach(c => { c.innerHTML = ''; });
+    return;
+  }
+  if (!preserveCache || !quickParsedCache) {
+    quickParsedCache = parseFlexibleQuickInput(val);
+  }
+  const html = buildQuickPreviewHtml(quickParsedCache);
+  containers.forEach(c => { c.innerHTML = html; });
+}
+
+function applySingleQuickOp(cmd) {
+  if (cmd.kind === 'correct') {
+    setPoolBalanceExact(cmd.pool, cmd.amount);
+    return `${cmd.pool.name} 잔액을 ${fmtWon(cmd.amount)}로 정정`;
+  }
+  if (cmd.kind === 'pool_add') {
+    const newPool = {
+      id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+      name: cmd.name,
+      type: cmd.poolType || 'sub',
+      accountKind: defaultAccountKindByType(cmd.poolType || 'sub'),
+      balance: Number(cmd.balance) || 0,
+      creditLimit: 0,
+      parentPoolId: '',
+      aliases: [],
+      includeInBudget: defaultIncludeInBudgetByType(cmd.poolType || 'sub')
+    };
+    state.pools.push(newPool);
+    return `신규 풀 '${newPool.name}(${newPool.type})' 등록`;
+  }
+  if (cmd.kind === 'pool_delete') {
+    state.pools = state.pools.filter(p => p.id !== cmd.pool.id);
+    return `풀 '${cmd.pool.name}' 삭제`;
+  }
+  if (cmd.kind === 'transfer') {
+    applyPoolBalanceDelta(cmd.fromPool, -cmd.amount);
+    applyPoolBalanceDelta(cmd.toPool, cmd.amount);
+    return `${cmd.fromPool.name} → ${cmd.toPool.name} ${fmtWon(cmd.amount)} 이체`;
+  }
+  return '';
+}
+
+function submitQuickTx() {
+  if (!isAdmin()) { showToast('어드민 권한에서만 반영할 수 있습니다.'); return; }
+  const raw = quickInputText.trim();
+  if (!raw) {
+    showToast('입력 내용을 작성해 주세요.');
+    return;
+  }
+  const cmd = (quickParsedCache && (quickParsedCache.kind === 'snapshot' || quickParsedCache.kind === 'pool_batch'))
+    ? quickParsedCache
+    : parseFlexibleQuickInput(raw);
+
+  if (cmd.error || cmd.kind === 'transfer_error' || cmd.kind === 'pool_error') {
+    showToast(cmd.error || '입력 형식을 확인해 주세요.');
     return;
   }
 
-  if (cmd.kind === 'correct') {
-    setPoolBalanceExact(cmd.pool, cmd.amount);
-    showToast(`${cmd.pool.name} 잔액을 ${fmtWon(cmd.amount)}로 정정했습니다.`);
-  } else if (cmd.kind === 'transfer') {
-    applyPoolBalanceDelta(cmd.fromPool, -cmd.amount);
-    applyPoolBalanceDelta(cmd.toPool, cmd.amount);
-    showToast(`${cmd.fromPool.name} → ${cmd.toPool.name} ${fmtWon(cmd.amount)} 이체 완료.`);
+  if (cmd.kind === 'pool_delete') {
+    if (!confirm(`'${cmd.pool.name}' 풀을 정말 삭제하시겠습니까?`)) return;
+    const msg = applySingleQuickOp(cmd);
+    showToast(`${msg} 완료.`);
+  } else if (cmd.kind === 'correct' || cmd.kind === 'pool_add' || cmd.kind === 'transfer') {
+    const msg = applySingleQuickOp(cmd);
+    showToast(`${msg} 완료.`);
+  } else if (cmd.kind === 'pool_batch') {
+    const dels = cmd.ops.filter(o => o.kind === 'pool_delete');
+    if (dels.length > 0 && !confirm(`풀 삭제 ${dels.length}건(${dels.map(d => d.pool.name).join(', ')})을 포함하여 일괄 반영할까요?`)) {
+      return;
+    }
+    let updCount = 0, addCount = 0, delCount = 0;
+    cmd.ops.forEach(op => {
+      if (op.kind === 'pool_snap_set') {
+        const targetId = op.targetPoolId || (op.resolved && op.resolved.pool ? op.resolved.pool.id : '__new__');
+        if (targetId === '__skip__') return;
+        if (targetId === '__new__') {
+          state.pools.push({
+            id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+            name: op.rawName,
+            type: op.poolType || 'sub',
+            accountKind: defaultAccountKindByType(op.poolType || 'sub'),
+            balance: Number(op.balance) || 0,
+            creditLimit: Number(op.creditLimit) || 0,
+            parentPoolId: '',
+            aliases: [],
+            includeInBudget: defaultIncludeInBudgetByType(op.poolType || 'sub')
+          });
+          addCount += 1;
+        } else {
+          const targetPool = state.pools.find(p => p.id === targetId);
+          if (targetPool) {
+            targetPool.balance = Number(op.balance) || 0;
+            if (op.hasLimit) targetPool.creditLimit = Number(op.creditLimit) || 0;
+            if (targetPool.name !== op.rawName) {
+              targetPool.aliases = Array.isArray(targetPool.aliases) ? targetPool.aliases : [];
+              if (!targetPool.aliases.includes(op.rawName)) targetPool.aliases.push(op.rawName);
+            }
+            updCount += 1;
+          }
+        }
+      } else {
+        applySingleQuickOp(op);
+        if (op.kind === 'pool_add') addCount += 1;
+        else if (op.kind === 'pool_delete') delCount += 1;
+        else updCount += 1;
+      }
+    });
+    const missNote = (cmd.missingPools && cmd.missingPools.length > 0)
+      ? ` (누락 풀 ${cmd.missingPools.length}건 유지: ${cmd.missingPools.map(p => p.name).join(', ')})`
+      : '';
+    showToast(`멀티풀 반영 완료 (수정 ${updCount} · 신규 ${addCount} · 삭제 ${delCount})${missNote}`);
+  } else if (cmd.kind === 'snapshot') {
+    if (cmd.periodStart && cmd.periodEnd) {
+      state.periodStart = cmd.periodStart;
+      state.periodEnd = cmd.periodEnd;
+    }
+    let poolUpd = 0, poolAdd = 0;
+    const snapPoolNameMap = {};
+    cmd.pools.forEach(pEntry => {
+      const targetId = pEntry.targetPoolId || (pEntry.resolved && pEntry.resolved.pool ? pEntry.resolved.pool.id : '__new__');
+      if (targetId === '__skip__') return;
+      if (targetId === '__new__') {
+        const newP = {
+          id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+          name: pEntry.rawName,
+          type: pEntry.poolType || 'sub',
+          accountKind: defaultAccountKindByType(pEntry.poolType || 'sub'),
+          balance: Number(pEntry.balance) || 0,
+          creditLimit: Number(pEntry.creditLimit) || 0,
+          parentPoolId: '',
+          aliases: [],
+          includeInBudget: defaultIncludeInBudgetByType(pEntry.poolType || 'sub')
+        };
+        state.pools.push(newP);
+        snapPoolNameMap[pEntry.rawName] = newP.name;
+        poolAdd += 1;
+      } else {
+        const target = state.pools.find(ep => ep.id === targetId);
+        if (target) {
+          // 스냅샷에 명시된 잔액을 그대로 반영 (이중 동기화 덮어쓰기 방지)
+          target.balance = Number(pEntry.balance) || 0;
+          if (pEntry.hasLimit) target.creditLimit = Number(pEntry.creditLimit) || 0;
+          if (target.name !== pEntry.rawName) {
+            target.aliases = Array.isArray(target.aliases) ? target.aliases : [];
+            if (!target.aliases.includes(pEntry.rawName)) target.aliases.push(pEntry.rawName);
+          }
+          snapPoolNameMap[pEntry.rawName] = target.name;
+          poolUpd += 1;
+        }
+      }
+    });
+
+    let resAdd = 0, resUpd = 0;
+    cmd.reservations.forEach((r, idx) => {
+      const mappedPoolName = snapPoolNameMap[r.rawPool] || r.poolName;
+      if (r.status === 'new') {
+        state.reservations.unshift({
+          id: `r_snap_${Date.now()}_${idx}`,
+          date: r.date,
+          type: r.type,
+          poolName: mappedPoolName,
+          amount: r.amount,
+          title: r.title,
+          includeInReserve: r.includeInReserve,
+          executed: false
+        });
+        resAdd += 1;
+      } else if (r.status === 'conflict' && r.decision === 'update' && r.existingId) {
+        const ex = state.reservations.find(er => er.id === r.existingId);
+        if (ex) {
+          ex.poolName = mappedPoolName;
+          ex.amount = r.amount;
+          ex.includeInReserve = r.includeInReserve;
+          resUpd += 1;
+        }
+      }
+    });
+
+    // 스냅샷 거래내역은 중복 제외 후 로그만 추가 (멀티풀 잔액이 이미 반영되므로 이중 차감 방지)
+    let logAdd = 0;
+    const newLogs = cmd.logs.filter(l => !l.isDuplicate);
+    for (let i = newLogs.length - 1; i >= 0; i--) {
+      const l = newLogs[i];
+      const mappedMethod = snapPoolNameMap[l.rawPool] || l.method;
+      state.logs.unshift({
+        id: `l_snap_${Date.now()}_${i}`,
+        date: l.date,
+        time: l.time || getCurrentTimeSec(),
+        type: l.type,
+        method: mappedMethod,
+        amount: l.amount,
+        desc: l.desc,
+        isHomecook: false
+      });
+      logAdd += 1;
+    }
+
+    let schedAdd = 0;
+    cmd.schedules.filter(s => !s.isDuplicate).forEach((s, idx) => {
+      state.schedules.unshift({
+        id: `s_snap_${Date.now()}_${idx}`,
+        date: s.date,
+        tag: s.tag,
+        text: s.text,
+        done: false
+      });
+      schedAdd += 1;
+    });
+
+    const missMsg = cmd.missingPools.length > 0
+      ? ` · 누락 풀 ${cmd.missingPools.length}건 유지(${cmd.missingPools.map(p => p.name).join(', ')})`
+      : '';
+    showToast(`스냅샷 반영: 풀 ${poolUpd + poolAdd}건 · 예약 +${resAdd}/수정${resUpd} · 거래 +${logAdd}건 · 메모 +${schedAdd}건${missMsg}`);
+  } else if (cmd.kind === 'batch_mixed') {
+    let txCnt = 0, opCnt = 0;
+    cmd.items.forEach((it, idx) => {
+      if (it.kind === 'tx') {
+        const pool = state.pools.find(p => p.name === it.poolName);
+        if (pool) applyPoolBalanceDelta(pool, it.type === '수입' ? it.amount : -it.amount);
+        state.logs.unshift({
+          id: `l_mix_${Date.now()}_${idx}`,
+          date: it.date || TODAY,
+          time: it.time || getCurrentTimeSec(),
+          type: it.type,
+          method: it.poolName,
+          amount: it.amount,
+          desc: it.isGrocery && !/\(/.test(it.desc) ? `${it.desc} (식생활-장보기)` : it.desc,
+          isHomecook: false
+        });
+        txCnt += 1;
+      } else {
+        applySingleQuickOp(it);
+        opCnt += 1;
+      }
+    });
+    showToast(`복합 입력 반영 완료 (거래 ${txCnt}건 · 이체/풀 ${opCnt}건).`);
   } else if (cmd.kind === 'batch_tx') {
     const fallbackTimeSec = getCurrentTimeSec();
     const baseTs = Date.now();
@@ -71,28 +595,13 @@ function submitQuickTx() {
       }
     }
 
-  const futurePaste = added.filter(item => isFutureLogDate(item.date, item.time));
-  const normalPaste = added.filter(item => !isFutureLogDate(item.date, item.time));
-  if (futurePaste.length > 0) {
-    if (confirm(`입력한 ${added.length}건 중 ${futurePaste.length}건이 미래 시점(현재 시각 ${getCurrentTimestampMin()} 이후)입니다.\n미래 시점 거래내역은 등록할 수 없으므로 [예약내역]으로 전환하여 추가할까요?\n(취소 시 미래 시점 항목은 제외됩니다)`)) {
-      for (let i = futurePaste.length - 1; i >= 0; i--) {
-        state.reservations.unshift(convertLogToReservationItem(futurePaste[i], i));
-      }
-    } else if (normalPaste.length === 0) {
-      showToast('미래 시점 거래내역 추가를 취소했습니다.');
-      return;
-    }
-  }
-  added = normalPaste;
-
-  const seenKeys = new Set((state.logs || []).map(getLogDuplicateKey));
+    const seenKeys = new Set((state.logs || []).map(getLogDuplicateKey));
     const uniqueCandidates = [];
     let dupCount = 0;
     candidates.forEach(c => {
       const k = getLogDuplicateKey(c);
-      if (k && seenKeys.has(k)) {
-        dupCount += 1;
-      } else {
+      if (k && seenKeys.has(k)) dupCount += 1;
+      else {
         if (k) seenKeys.add(k);
         uniqueCandidates.push(c);
       }
@@ -105,19 +614,15 @@ function submitQuickTx() {
           return;
         }
         toInsert = candidates;
-      } else {
-        if (!confirm(`총 ${candidates.length}건 중 ${dupCount}건의 중복 거래내역이 감지되었습니다.\n중복을 제외한 ${uniqueCandidates.length}건만 등록하시겠습니까?`)) {
-          showToast('일괄 거래 등록을 취소했습니다.');
-          return;
-        }
+      } else if (!confirm(`총 ${candidates.length}건 중 ${dupCount}건의 중복 거래내역이 감지되었습니다.\n중복을 제외한 ${uniqueCandidates.length}건만 등록하시겠습니까?`)) {
+        showToast('일괄 거래 등록을 취소했습니다.');
+        return;
       }
     }
     for (let i = toInsert.length - 1; i >= 0; i--) {
       const item = toInsert[i];
       const pool = state.pools.find(p => p.name === item.method);
-      if (pool) {
-        applyPoolBalanceDelta(pool, item.type === '수입' ? item.amount : -item.amount);
-      }
+      if (pool) applyPoolBalanceDelta(pool, item.type === '수입' ? item.amount : -item.amount);
       state.logs.unshift(item);
     }
     showToast(`일괄 거래 ${toInsert.length}건 반영${movedResCount > 0 ? `, 미래 시점 ${movedResCount}건 예약내역 전환` : ''} 완료.${dupCount > 0 && toInsert.length === uniqueCandidates.length ? ` (중복 ${dupCount}건 제외)` : ''}`);
@@ -136,7 +641,7 @@ function submitQuickTx() {
       if (confirm(`미래 시점(${newLog.date})의 거래내역은 직접 등록할 수 없습니다.\n대신 [예약내역]으로 등록하시겠습니까?`)) {
         state.reservations.unshift(convertLogToReservationItem(newLog, 0));
         if (typeof syncCrdReservations === 'function') syncCrdReservations();
-        inp.value = '';
+        clearQuickInput();
         persistState();
         renderAll();
         showToast(`미래 시점(${newLog.date}) 항목을 [예약내역]으로 등록했습니다.`);
@@ -153,9 +658,7 @@ function submitQuickTx() {
       }
     }
     const pool = state.pools.find(p => p.name === cmd.poolName);
-    if (pool) {
-      applyPoolBalanceDelta(pool, cmd.type === '수입' ? cmd.amount : -cmd.amount);
-    }
+    if (pool) applyPoolBalanceDelta(pool, cmd.type === '수입' ? cmd.amount : -cmd.amount);
     state.logs.unshift(newLog);
     if (cmd.isGrocery) {
       quickDrawer = {
@@ -177,11 +680,10 @@ function submitQuickTx() {
     }
   }
   if (typeof syncCrdReservations === 'function') syncCrdReservations();
-  inp.value = '';
+  clearQuickInput();
   persistState();
   renderAll();
 }
-
 
 function updateDrawerPreview() {
   if (!quickDrawer) return;
@@ -1546,7 +2048,7 @@ function buildDataSectionBodyHtml(type) {
   const rawQuery = dataSearch[type] || '';
   const hasFilter = Boolean(rawQuery.trim());
   const filtered = filterDataCollection(type, arr, rawQuery);
-  const matched = type === 'logs' ? sortLogsByDateTime(filtered, logsSortOrder) : filtered;
+  const matched = sortDataCollection(type, filtered, getDataSortOrder(type));
   const isExpanded = Boolean(dataSectionExpanded[type]);
   const limit = 3;
   const visibleItems = (isExpanded || hasFilter) ? matched : matched.slice(0, limit);
@@ -1681,19 +2183,21 @@ function buildDataSectionBodyHtml(type) {
 }
 
 function updateDataSectionBody(type) {
-  const wrap = document.getElementById(`dataSectionBody_${type}`);
-  if (!wrap) return;
+  const wraps = document.querySelectorAll(`[data-section-body="${type}"]`);
+  if (!wraps.length) return;
   const res = buildDataSectionBodyHtml(type);
-  wrap.innerHTML = res.html;
   const meta = dataSectionMeta[type];
-  if (meta && meta.title) {
-    const card = wrap.closest('.section-card');
-    const titleEl = card ? card.querySelector('.card-title') : null;
-    if (titleEl) titleEl.textContent = `${meta.title} (${res.count}건)`;
-  }
+  wraps.forEach(wrap => {
+    wrap.innerHTML = res.html;
+    if (meta && meta.title) {
+      const card = wrap.closest('.section-card');
+      const titleEl = card ? card.querySelector('.card-title') : null;
+      if (titleEl) titleEl.textContent = `${meta.title} (${res.count}건)`;
+    }
+  });
 }
 
-function renderDataSectionCard(type, cardId, title, formatSummaryFn) {
+function renderDataSectionCard(type, cardId, title, formatSummaryFn, tabKey = 'data') {
   dataSectionMeta[type] = { title, formatSummaryFn };
   const selSet = dataBulkSelected[type];
   const newFormHtml = (dataNewForm && dataNewForm.type === type) ? renderDataChipEditor(type, false, '') : '';
@@ -1718,20 +2222,20 @@ function renderDataSectionCard(type, cardId, title, formatSummaryFn) {
 
   const body = buildDataSectionBodyHtml(type);
 
-  return wrapCard('data', cardId, `${title} (${body.count}건)`, '목록을 터치하면 칩 형태로 바로 편집 · 바깥 영역 터치 시 취소', `
+  return wrapCard(tabKey, cardId, `${title} (${body.count}건)`, '목록을 터치하면 칩 형태로 바로 편집 · 바깥 영역 터치 시 취소', `
     <div class="row-between" style="margin-bottom:var(--space-sm);">
       <div class="field-group" style="flex:1; min-width:200px;">
-        <label class="field-label" for="ds_${type}">${type === 'logs' ? '거래내역 검색 (트위터 구문 지원)' : '검색'}</label>
-        <input class="input input-sm" id="ds_${type}" value="${escHtml(dataSearch[type] || '')}" oncompositionstart="this._composing=true" oncompositionend="this._composing=false; dataSearch['${type}']=this.value; updateDataSectionBody('${type}')" oninput="dataSearch['${type}']=this.value; updateDataSectionBody('${type}')" placeholder="${type === 'logs' ? '예: since:2026-12-18 until:2026-12-19 pool:입출금 ptype:pay &quot;타코 샐러드&quot; | &quot;냉면&quot;' : '키워드 검색'}">
+        <label class="field-label" for="ds_${tabKey}_${type}">${type === 'logs' ? '거래내역 검색 (트위터 구문 지원)' : '검색'}</label>
+        <input class="input input-sm" id="ds_${tabKey}_${type}" value="${escHtml(dataSearch[type] || '')}" oncompositionstart="this._composing=true" oncompositionend="this._composing=false; dataSearch['${type}']=this.value; updateDataSectionBody('${type}')" oninput="dataSearch['${type}']=this.value; updateDataSectionBody('${type}')" placeholder="${type === 'logs' ? '예: since:2026-12-18 until:2026-12-19 pool:입출금 ptype:pay &quot;타코 샐러드&quot; | &quot;냉면&quot;' : '키워드 검색'}">
         ${type === 'logs' ? `<div class="muted" style="font-size:0.75rem; margin-top:4px;">구문: <code>since:</code> <code>until:</code> (날짜) · <code>pool:</code> (풀명) · <code>ptype:</code> (ovd, vir, syn, sub, pay, ind, crd) · <code>"항목명"</code> (띄어쓰기 포함) · <code>&amp;</code> (AND) · <code>|</code> (OR) · <code>-제외</code></div>` : ''}
       </div>
       <div class="chip-row" style="padding-top:18px;">
+        ${['logs', 'reservations', 'groceries', 'schedules'].includes(type) ? `
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleDataSortOrder('${type}', event)">${getDataSortOrder(type) === 'desc' ? '정렬: 최신순 ↓' : '정렬: 과거순 ↑'}</button>
+        ` : ''}
         ${type === 'logs' ? (() => {
           const dupCnt = analyzeDuplicateLogs(state.logs).duplicateCount;
-          return `
-            <button type="button" class="btn btn-sm btn-outline" onclick="toggleLogsSortOrder(event)">${logsSortOrder === 'desc' ? '정렬: 최신순 ↓' : '정렬: 과거순 ↑'}</button>
-            <button type="button" class="btn btn-sm ${dupCnt > 0 ? 'btn-danger' : 'btn-outline'}" onclick="openLogsDupCheck(event)">중복 검수${dupCnt > 0 ? ` (${dupCnt})` : ''}</button>
-          `;
+          return `<button type="button" class="btn btn-sm ${dupCnt > 0 ? 'btn-danger' : 'btn-outline'}" onclick="openLogsDupCheck(event)">중복 검수${dupCnt > 0 ? ` (${dupCnt})` : ''}</button>`;
         })() : ''}
         <button type="button" class="btn btn-sm ${isAdmin() ? '' : 'viewer-hidden'}" onclick="openDataNewForm('${type}', event)">+ 신규</button>
         <button type="button" class="btn btn-sm btn-sub ${(type === 'logs' || isAdmin()) ? '' : 'viewer-hidden'}" onclick="toggleDataSelectAll('${type}', event)">${dataSelectMode[type] ? '선택 해제' : '전체선택'}</button>
@@ -1773,7 +2277,7 @@ function renderDataSectionCard(type, cardId, title, formatSummaryFn) {
     })() : ''}
     ${newFormHtml}
     ${bulkEditHtml}
-    <div id="dataSectionBody_${type}">${body.html}</div>
+    <div id="dataSectionBody_${tabKey}_${type}" data-section-body="${type}">${body.html}</div>
   `);
 }
 
@@ -2278,4 +2782,38 @@ function saveLogDrawerSingleItem(e) {
   persistState();
   renderAll();
   showToast(`"${nm}" 품목을 식자재 재고에 추가했습니다.`);
+}
+
+
+const dataSortOrder = {
+  logs: 'desc',
+  reservations: 'desc',
+  groceries: 'desc',
+  schedules: 'desc'
+};
+
+function getDataSortOrder(type) {
+  if (type === 'logs') return logsSortOrder;
+  return dataSortOrder[type] || 'desc';
+}
+
+function toggleDataSortOrder(type, e) {
+  if (e) e.stopPropagation();
+  if (type === 'logs') {
+    toggleLogsSortOrder(e);
+    return;
+  }
+  const next = getDataSortOrder(type) === 'desc' ? 'asc' : 'desc';
+  dataSortOrder[type] = next;
+  renderAll();
+  const labelMap = { reservations: '예약 내역', groceries: '식자재·생활 재고', schedules: '일정·메모' };
+  showToast(`${labelMap[type] || type}을(를) ${next === 'desc' ? '최신순' : '과거순'}으로 정렬했습니다.`);
+}
+
+function jumpToDataSection(cardId) {
+  switchTab('data');
+  setTimeout(() => {
+    const el = document.querySelector(`#stack-data [data-card-id="${cardId}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
 }
