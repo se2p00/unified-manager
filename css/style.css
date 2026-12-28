@@ -858,3 +858,53 @@
   outline: 3px solid var(--primary);
   background: var(--surface-container-low);
 }
+
+
+/* v22: 상단 공통 간편 입력 드로어 & 스냅샷/멀티풀 미리보기 */
+.global-quick-panel {
+  background: var(--background);
+  border: var(--card-border);
+  border-top: var(--top-bar);
+  border-radius: var(--rounded-lg);
+  box-shadow: var(--card-lift);
+  padding: var(--space-md);
+  margin-bottom: var(--space-md);
+}
+.global-quick-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--space-sm);
+  flex-wrap: wrap;
+}
+.snapshot-preview-box {
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--rounded);
+  padding: var(--space-sm) var(--space-md);
+  margin-top: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.snapshot-section-block {
+  border-top: 1px solid var(--outline-variant);
+  padding-top: 8px;
+}
+.snapshot-diff-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--rounded);
+  background: var(--background);
+  border: 1px solid var(--outline-variant);
+  font-size: 0.83rem;
+}
+.snapshot-diff-row.is-warning {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+}
