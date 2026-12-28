@@ -99,7 +99,7 @@ function createDefaultState() {
     firebaseDocId: 'family-main-2026',
     firebaseConnected: false,
     cardOrder: {
-      dashboard: ['dash-kpi', 'dash-quick', 'dash-ovd', 'dash-summaries'],
+      dashboard: ['dash-kpi', 'dash-quick', 'dash-ovd', 'dash-reservations', 'dash-summaries', 'dash-expiry-groceries'],
       grocery: ['groc-overview', 'groc-reorder', 'groc-ai', 'groc-inventory'],
       analytics: ['ana-category-breakdown', 'ana-kpis', 'ana-cats', 'ana-consumption-logs'],
       data: ['data-backup', 'data-logs', 'data-reservations', 'data-recurring', 'data-pools', 'data-groceries', 'data-schedules'],
@@ -191,11 +191,22 @@ function normalizeState(raw) {
   if (!merged.cardOrder.analytics.includes('ana-category-breakdown')) {
     merged.cardOrder.analytics = ['ana-category-breakdown', ...merged.cardOrder.analytics];
   }
+  if (!merged.cardOrder.dashboard.includes('dash-reservations')) {
+    const sumIdx = merged.cardOrder.dashboard.indexOf('dash-summaries');
+    if (sumIdx >= 0) merged.cardOrder.dashboard.splice(sumIdx, 0, 'dash-reservations');
+    else merged.cardOrder.dashboard.push('dash-reservations');
+  }
+  if (!merged.cardOrder.dashboard.includes('dash-expiry-groceries')) {
+    const sumIdx = merged.cardOrder.dashboard.indexOf('dash-summaries');
+    if (sumIdx >= 0) merged.cardOrder.dashboard.splice(sumIdx + 1, 0, 'dash-expiry-groceries');
+    else merged.cardOrder.dashboard.push('dash-expiry-groceries');
+  }
   if (!Array.isArray(merged.itemCategories) || merged.itemCategories.length === 0) merged.itemCategories = def.itemCategories;
   if (!Array.isArray(merged.pools)) merged.pools = def.pools;
   if (Array.isArray(merged.pools)) {
     merged.pools = merged.pools.map(p => {
       const base = Object.assign({}, p, {
+        aliases: Array.isArray(p.aliases) ? p.aliases : [],
         includeInBudget: p.includeInBudget !== undefined ? Boolean(p.includeInBudget) : (p.type === 'ovd' || p.type === 'pay')
       });
       return base.type === 'crd' ? Object.assign({
