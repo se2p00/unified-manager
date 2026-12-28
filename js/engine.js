@@ -257,29 +257,525 @@ function parsePipeBatchTransactions(rawText) {
   return txs;
 }
 
+function parseSignedKoreanAmountToken(tok) {
+  if (!tok) return null;
+  const clean = String(tok).replace(/,/g, '').replace(/\s*원$/, '').trim();
+  const m = clean.match(/^([+-]?)(\d+(?:\.\d+)?)(만|천)?$/);
+  if (!m) return null;
+  let val = Number(m[2]);
+  if (m[3] === '만') val *= 10000;
+  else if (m[3] === '천') val *= 1000;
+  val = Math.round(val);
+  return m[1] === '-' ? -val : val;
+}
+
+function normPoolKey(str) {
+  return String(str || '').trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function stripPoolSuffix(str) {
+  return normPoolKey(str).replace(/(카드|계좌|은행|통장)$/g, '');
+}
+
+// 방안 B: 정확 일치 -> 별칭(alias) 일치 -> 공백/대소문자 무시 유일 일치 -> 접미사(카드/계좌/은행/통장) 제외 유일 일치
+function resolvePoolSmart(rawName, preferredType) {
+  const raw = String(rawName || '').trim();
+  if (!raw || !state || !Array.isArray(state.pools)) {
+    return { status: 'unresolved', pool: null, candidates: [], rawName: raw, preferredType: preferredType || '' };
+  }
+  const pools = state.pools;
+  const exact = pools.find(p => p.name === raw);
+  if (exact) return { status: 'matched', pool: exact, matchBy: 'exact' };
+
+  const rawNorm = normPoolKey(raw);
+  const aliasMatch = pools.find(p => Array.isArray(p.aliases) && p.aliases.some(a => normPoolKey(a) === rawNorm));
+  if (aliasMatch) return { status: 'matched', pool: aliasMatch, matchBy: 'alias' };
+
+  const normMatches = pools.filter(p => normPoolKey(p.name) === rawNorm);
+  if (normMatches.length === 1) return { status: 'matched', pool: normMatches[0], matchBy: 'norm' };
+
+  const strippedRaw = stripPoolSuffix(raw);
+  if (strippedRaw) {
+    let suffixMatches = pools.filter(p => {
+      const sp = stripPoolSuffix(p.name);
+      return sp === strippedRaw || (sp.length >= 2 && strippedRaw.length >= 2 && (sp === strippedRaw));
+    });
+    if (preferredType && suffixMatches.length > 1) {
+      const typed = suffixMatches.filter(p => p.type === preferredType);
+      if (typed.length === 1) return { status: 'matched', pool: typed[0], matchBy: 'suffix_type' };
+    }
+    if (suffixMatches.length === 1) {
+      return { status: 'matched', pool: suffixMatches[0], matchBy: 'suffix' };
+    }
+    // 부분 포함 후보 수집 (미리보기 선택지용)
+    const partialCandidates = pools.filter(p => {
+      const np = normPoolKey(p.name);
+      return np.includes(strippedRaw) || strippedRaw.includes(np);
+    });
+    return { status: 'unresolved', pool: null, candidates: partialCandidates, rawName: raw, preferredType: preferredType || '' };
+  }
+
+  return { status: 'unresolved', pool: null, candidates: [], rawName: raw, preferredType: preferredType || '' };
+}
+
+function resolvePoolForCommand(token) {
+  const res = resolvePoolSmart(token);
+  if (res.status === 'matched') return res.pool;
+  // 단일 부분일치만 허용 (모호하면 null)
+  if (res.candidates && res.candidates.length === 1) return res.candidates[0];
+  return null;
+}
+
+function parseTransferCommand(rawText) {
+  const text = String(rawText || '').trim();
+  const hasArrow = /(?:->|→)/.test(text);
+  const hasTransferWord = /(?:^|\s)이체(?:$|\s)|이체$/.test(text);
+  const hasFromToParticle = /에서\s+.+?(?:으로|로)(?:\s|$)/.test(text);
+  if (!hasArrow && !hasTransferWord && !hasFromToParticle) return null;
+
+  // 금액 추출
+  const normalized = text.replace(/->|→/g, ' → ').trim();
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  let amount = null;
+  const nonAmtTokens = [];
+  tokens.forEach(tok => {
+    const cleanTok = tok.replace(/(?:에서|으로|로)$/, '');
+    if (amount === null) {
+      const a = parseKoreanAmountToken(tok);
+      if (a !== null && a > 0) { amount = a; return; }
+    }
+    nonAmtTokens.push(tok);
+  });
+
+  let fromPool = null;
+  let toPool = null;
+
+  if (hasArrow) {
+    const joined = nonAmtTokens.join(' ');
+    const parts = joined.split('→').map(s => s.replace(/(?:^|\s)이체(?:$|\s)/g, ' ').trim());
+    if (parts.length === 2) {
+      const leftToks = parts[0].split(/\s+/).filter(Boolean);
+      const rightToks = parts[1].split(/\s+/).filter(Boolean);
+      fromPool = resolvePoolForCommand(parts[0]) || leftToks.map(resolvePoolForCommand).find(Boolean) || null;
+      toPool = resolvePoolForCommand(parts[1]) || rightToks.map(resolvePoolForCommand).find(Boolean) || null;
+    }
+  } else if (hasFromToParticle) {
+    const fromM = normalized.match(/(\S+)에서/);
+    const toM = normalized.match(/(\S+?)(?:으로|로)(?:\s|$)/);
+    if (fromM) fromPool = resolvePoolForCommand(fromM[1]);
+    if (toM) toPool = resolvePoolForCommand(toM[1]);
+  } else {
+    // 어순 무관: '이체' 제외 나머지 토큰에서 풀 2개 순서대로 탐색
+    const poolToks = nonAmtTokens.filter(t => t !== '이체');
+    const foundPools = [];
+    for (const t of poolToks) {
+      const p = resolvePoolForCommand(t);
+      if (p) foundPools.push(p);
+    }
+    if (foundPools.length >= 2) {
+      fromPool = foundPools[0];
+      toPool = foundPools[1];
+    }
+  }
+
+  if (!fromPool || !toPool || amount === null || amount <= 0) {
+    return {
+      kind: 'transfer_error',
+      error: '이체 구문을 인식했지만 출발풀·도착풀·금액 중 일부가 모호합니다. (예: 이체 입출금 토스뱅크 5만 또는 입출금 -> 토스뱅크 5만)'
+    };
+  }
+  if (fromPool.id === toPool.id) {
+    return { kind: 'transfer_error', error: '출발풀과 도착풀이 같습니다. 서로 다른 풀을 지정해 주세요.' };
+  }
+  return { kind: 'transfer', fromPool, toPool, amount };
+}
+
+function defaultAccountKindByType(type) {
+  if (type === 'ovd') return 'limit';
+  if (type === 'vir' || type === 'syn' || type === 'pay') return 'budget';
+  if (type === 'crd' || type === 'ind') return 'external';
+  return 'normal';
+}
+
+function defaultIncludeInBudgetByType(type) {
+  return type === 'vir' || type === 'syn' || type === 'sub' || type === 'pay';
+}
+
+function parsePoolCommandLine(rawLine) {
+  const line = String(rawLine || '').trim();
+  if (!line) return null;
+
+  // 1) 스냅샷 [멀티풀 잔액] 라인: 풀명(타입): 금액 원 (...) 또는 crd 당기/차기
+  const snapPoolM = line.match(/^(.+?)\((ovd|vir|syn|sub|pay|ind|crd)\)\s*:\s*(.+)$/i);
+  if (snapPoolM) {
+    const rawName = snapPoolM[1].trim();
+    const pType = snapPoolM[2].toLowerCase();
+    const rest = snapPoolM[3].trim();
+    if (pType === 'crd') {
+      const curM = rest.match(/당기(?:\([^)]*\))?\s*([+-]?[\d,]+)\s*원/);
+      const nextM = rest.match(/차기(?:\([^)]*\))?\s*([+-]?[\d,]+)\s*원/);
+      const curAmt = curM ? Number(curM[1].replace(/,/g, '')) : 0;
+      const nextAmt = nextM ? Number(nextM[1].replace(/,/g, '')) : 0;
+      return {
+        kind: 'pool_snap_set',
+        rawName,
+        poolType: 'crd',
+        balance: -Math.abs(curAmt),
+        crdCurTotal: curAmt,
+        crdNextTotal: nextAmt,
+        creditLimit: 0,
+        hasLimit: false
+      };
+    }
+    const amtM = rest.match(/^([+-]?[\d,.]+(?:만|천)?)\s*원?/);
+    if (amtM) {
+      const val = parseSignedKoreanAmountToken(amtM[1]);
+      if (val !== null) {
+        const limM = rest.match(/한도\s*:\s*([\d,]+)\s*원/);
+        return {
+          kind: 'pool_snap_set',
+          rawName,
+          poolType: pType,
+          balance: val,
+          creditLimit: limM ? Number(limM[1].replace(/,/g, '')) : 0,
+          hasLimit: Boolean(limM)
+        };
+      }
+    }
+  }
+
+  // 2) 풀 신규 등록: + 풀명(타입) 금액  또는  신규 풀명(타입) 금액
+  const addM = line.match(/^(?:\+|신규|풀추가)\s+(.+?)(?:\((ovd|vir|syn|sub|pay|ind|crd)\))?(?:\s+([+-]?[\d,.]+(?:만|천)?원?))?$/i);
+  if (addM) {
+    const rawName = addM[1].trim();
+    const pType = (addM[2] || 'sub').toLowerCase();
+    const amt = addM[3] ? (parseSignedKoreanAmountToken(addM[3]) ?? 0) : 0;
+    if (rawName) {
+      return { kind: 'pool_add', name: rawName, poolType: pType, balance: amt };
+    }
+  }
+
+  // 3) 풀 삭제: - 풀명  또는  삭제 풀명  또는  풀삭제 풀명
+  const delM = line.match(/^(?:-|삭제|풀삭제)\s+(.+?)$/);
+  if (delM) {
+    const rawName = delM[1].trim();
+    const target = resolvePoolForCommand(rawName);
+    if (!target) {
+      return { kind: 'pool_error', error: `삭제할 풀 '${rawName}'을(를) 찾지 못했습니다.` };
+    }
+    return { kind: 'pool_delete', pool: target };
+  }
+
+  // 4) 잔액 정정: 정정 풀명 = 금액  또는  정정 풀명 금액  또는  풀명 = 금액
+  const corrEqM = line.match(/^(?:정정\s+)?(.+?)\s*=\s*([+-]?[\d,.]+(?:만|천)?원?)$/);
+  if (corrEqM) {
+    const target = resolvePoolForCommand(corrEqM[1].trim());
+    const val = parseSignedKoreanAmountToken(corrEqM[2]);
+    if (target && val !== null) {
+      return { kind: 'correct', pool: target, amount: val };
+    }
+    if (/^정정\s+/.test(line)) {
+      return { kind: 'pool_error', error: `정정 대상 풀 '${corrEqM[1].trim()}' 또는 금액을 확인해 주세요.` };
+    }
+  }
+  const corrSpM = line.match(/^정정\s+(\S+)\s+([+-]?[\d,.]+(?:만|천)?원?)$/);
+  if (corrSpM) {
+    const target = resolvePoolForCommand(corrSpM[1].trim());
+    const val = parseSignedKoreanAmountToken(corrSpM[2]);
+    if (target && val !== null) {
+      return { kind: 'correct', pool: target, amount: val };
+    }
+    return { kind: 'pool_error', error: `정정 대상 풀 '${corrSpM[1].trim()}' 또는 금액을 확인해 주세요.` };
+  }
+
+  return null;
+}
+
+function parseMultiPoolBatch(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(s => s && !/^\[멀티풀\s*잔액\]$/.test(s));
+  if (lines.length === 0) return null;
+
+  const ops = [];
+  let hasPoolOp = false;
+  for (const line of lines) {
+    const op = parsePoolCommandLine(line);
+    if (!op) return null;
+    if (op.kind === 'pool_snap_set') {
+      const resolved = resolvePoolSmart(op.rawName, op.poolType);
+      ops.push(Object.assign({}, op, { resolved }));
+    } else {
+      ops.push(op);
+    }
+    hasPoolOp = true;
+  }
+  if (!hasPoolOp) return null;
+
+  // 누락된 기존 풀 계산 (블록 붙여넣기 시)
+  const matchedIds = new Set(ops.filter(o => o.resolved && o.resolved.pool).map(o => o.resolved.pool.id));
+  const missingPools = (lines.length >= 2 && ops.some(o => o.kind === 'pool_snap_set'))
+    ? (state.pools || []).filter(p => !matchedIds.has(p.id))
+    : [];
+
+  return { kind: 'pool_batch', ops, missingPools };
+}
+
+function inferSmartYmd(dateStr, refYmd) {
+  const s = String(dateStr || '').trim();
+  const baseYmd = (refYmd && /^\d{4}-\d{2}-\d{2}$/.test(refYmd)) ? refYmd : (typeof TODAY === 'string' ? TODAY : '2026-12-28');
+  const baseYear = Number(baseYmd.slice(0, 4));
+  const baseMonth = Number(baseYmd.slice(5, 7));
+
+  const mFull = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/);
+  if (mFull) {
+    return `${mFull[1]}-${String(mFull[2]).padStart(2, '0')}-${String(mFull[3]).padStart(2, '0')}`;
+  }
+  const mShort = s.match(/^(\d{1,2})[\/.-](\d{1,2})$/);
+  if (mShort) {
+    const mo = Number(mShort[1]);
+    const dy = Number(mShort[2]);
+    let yr = baseYear;
+    if (baseMonth >= 10 && mo <= 3) yr = baseYear + 1;
+    else if (baseMonth <= 2 && mo >= 10) yr = baseYear - 1;
+    return `${yr}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function isFullSnapshotText(rawText) {
+  const t = String(rawText || '');
+  const markers = [
+    /\[📊?\s*대시보드/,
+    /\[핵심\s*운영\s*지표/,
+    /\[멀티풀\s*잔액\]/,
+    /\[예약\s*내역\]/,
+    /\[최근\s*수입\/지출\]/,
+    /\[일정\/할일\/메모\]/
+  ];
+  let hit = 0;
+  markers.forEach(re => { if (re.test(t)) hit += 1; });
+  return hit >= 2;
+}
+
+function parseFullSnapshot(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ');
+  const lines = cleaned.split(/\r?\n/);
+
+  let refYmd = typeof TODAY === 'string' ? TODAY : '2026-12-28';
+  let periodStart = '';
+  let periodEnd = '';
+  let section = 'header';
+
+  const poolEntries = [];
+  const resEntries = [];
+  const logEntries = [];
+  let ignoredTransferLogs = 0;
+  const scheduleEntries = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (/^\[멀티풀\s*잔액\]/.test(line)) { section = 'pools'; continue; }
+    if (/^\[예약\s*내역\]/.test(line)) { section = 'reservations'; continue; }
+    if (/^\[최근\s*수입\/지출\]/.test(line)) { section = 'logs'; continue; }
+    if (/^\[일정\/할일\/메모\]/.test(line)) { section = 'schedules'; continue; }
+    if (/^\[(?:핵심\s*운영\s*지표|지출누계|상세\s*범주별\s*소비액)/.test(line)) { section = 'ignore'; continue; }
+    if (/^\[📊?\s*대시보드/.test(line)) { section = 'header'; continue; }
+
+    if (section === 'header') {
+      const refM = line.match(/^기준일시\s*:\s*(\d{4}-\d{2}-\d{2})/);
+      if (refM) refYmd = refM[1];
+      const perM = line.match(/^운영기간\s*:\s*(\d{1,2}\/\d{1,2})\s*~\s*(\d{1,2}\/\d{1,2})/);
+      if (perM) {
+        periodStart = inferSmartYmd(perM[1], refYmd);
+        periodEnd = inferSmartYmd(perM[2], periodStart || refYmd);
+        if (periodEnd && periodStart && periodEnd < periodStart) {
+          const nextYr = Number(periodStart.slice(0, 4)) + 1;
+          periodEnd = `${nextYr}${periodEnd.slice(4)}`;
+        }
+      }
+      continue;
+    }
+
+    if (section === 'ignore') continue;
+
+    if (section === 'pools') {
+      const op = parsePoolCommandLine(line);
+      if (op && op.kind === 'pool_snap_set') {
+        const resolved = resolvePoolSmart(op.rawName, op.poolType);
+        poolEntries.push({
+          rawName: op.rawName,
+          poolType: op.poolType,
+          balance: op.balance,
+          creditLimit: op.creditLimit,
+          hasLimit: op.hasLimit,
+          crdCurTotal: op.crdCurTotal,
+          crdNextTotal: op.crdNextTotal,
+          resolved,
+          action: resolved.status === 'matched' ? 'update' : (resolved.candidates && resolved.candidates.length === 0 ? 'create' : 'unresolved'),
+          targetPoolId: resolved.pool ? resolved.pool.id : '__new__'
+        });
+      }
+      continue;
+    }
+
+    if (section === 'reservations') {
+      // 12/28 | KB굿데이 | 102,410 원 | LH관리비 선차감 후 잔액 (대규-고정비) [예약금 제외 - 카드결제 / ...]
+      const parts = line.split('|').map(s => s.trim());
+      if (parts.length >= 4) {
+        const rawDate = parts[0];
+        const rawPool = parts[1];
+        const rawAmt = parts[2];
+        let restTitle = parts.slice(3).join(' | ').trim();
+        let includeInReserve = true;
+        const metaM = restTitle.match(/\[([^\]]*)\]\s*$/);
+        if (metaM) {
+          const metaStr = metaM[1];
+          if (/예약금\s*제외/.test(metaStr)) includeInReserve = false;
+          else if (/예약금\s*포함/.test(metaStr)) includeInReserve = true;
+          restTitle = restTitle.slice(0, metaM.index).trim();
+        }
+        const amt = parseKoreanAmountToken(rawAmt);
+        const ymd = inferSmartYmd(rawDate, refYmd);
+        const dispDate = ymd ? (ymd.slice(0, 4) === refYmd.slice(0, 4) ? ymd.slice(5).replace('-', '/') : ymd) : rawDate;
+        const resolvedPool = resolvePoolSmart(rawPool);
+        const poolName = resolvedPool.pool ? resolvedPool.pool.name : rawPool;
+        if (amt !== null && restTitle) {
+          const normTitle = stripParenCategoryText(restTitle).replace(/\s+/g, '');
+          // 기존 예약 내역과 동일 건 판별 (날짜 + 정규화 제목)
+          const existing = (state.reservations || []).find(r => {
+            const rYmd = inferSmartYmd(r.date, refYmd);
+            const rNormTitle = stripParenCategoryText(r.title).replace(/\s+/g, '');
+            return rYmd === ymd && (rNormTitle === normTitle || rNormTitle.includes(normTitle) || normTitle.includes(rNormTitle));
+          });
+          let status = 'new';
+          let diffs = [];
+          if (existing) {
+            const exAmt = Math.abs(Number(existing.amount) || 0);
+            const exInc = Boolean(existing.includeInReserve);
+            const exPool = String(existing.poolName || '').trim();
+            if (exAmt !== Math.abs(amt)) diffs.push(`금액 ${fmtWon(exAmt)} → ${fmtWon(amt)}`);
+            if (exInc !== includeInReserve) diffs.push(`예약금 ${exInc ? '포함' : '제외'} → ${includeInReserve ? '포함' : '제외'}`);
+            if (exPool !== poolName) diffs.push(`풀 ${exPool} → ${poolName}`);
+            status = diffs.length > 0 ? 'conflict' : 'duplicate';
+          }
+          resEntries.push({
+            date: dispDate,
+            ymd,
+            rawPool,
+            poolName,
+            type: '지출',
+            amount: Math.abs(amt),
+            title: restTitle,
+            includeInReserve,
+            status,
+            existingId: existing ? existing.id : '',
+            diffs,
+            decision: status === 'conflict' ? 'update' : (status === 'duplicate' ? 'skip' : 'add')
+          });
+        }
+      }
+      continue;
+    }
+
+    if (section === 'logs') {
+      const parts = line.split('|').map(s => s.trim());
+      if (parts.length >= 5) {
+        const txType = parts[1];
+        if (txType === '이체') {
+          ignoredTransferLogs += 1;
+          continue;
+        }
+        if (txType !== '수입' && txType !== '지출') continue;
+        const { date, time } = parsePipeTimestamp(parts[0]);
+        const c2Amt = parseKoreanAmountToken(parts[2]);
+        const c3Amt = parseKoreanAmountToken(parts[3]);
+        let amount = null;
+        let rawPool = '';
+        if (c2Amt !== null && c2Amt > 0) {
+          amount = Math.abs(c2Amt);
+          rawPool = parts[3];
+        } else if (c3Amt !== null && c3Amt > 0) {
+          rawPool = parts[2];
+          amount = Math.abs(c3Amt);
+        }
+        const desc = parts.slice(4).join(' | ').trim();
+        const resolvedPool = resolvePoolSmart(rawPool);
+        const method = resolvedPool.pool ? resolvedPool.pool.name : rawPool;
+        if (amount > 0 && method && desc) {
+          const cand = { date, time, type: txType, method, amount, desc };
+          const dup = findDuplicateLog(cand, state.logs);
+          logEntries.push({
+            date,
+            time,
+            type: txType,
+            rawPool,
+            method,
+            amount,
+            desc,
+            isDuplicate: Boolean(dup)
+          });
+        }
+      }
+      continue;
+    }
+
+    if (section === 'schedules') {
+      const sm = line.match(/^\[([^\]]+)\]\s*(?:\((\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2})\))?\s*(.+)$/);
+      if (sm) {
+        const tag = sm[1].trim();
+        const rawD = sm[2] ? sm[2].trim() : '';
+        const ymd = rawD ? inferSmartYmd(rawD, refYmd) : '';
+        const text = sm[3].trim();
+        const isDup = (state.schedules || []).some(s =>
+          String(s.tag || '').trim() === tag &&
+          String(s.date || '').trim() === ymd &&
+          String(s.text || '').trim() === text
+        );
+        scheduleEntries.push({ tag, date: ymd, text, isDuplicate: isDup });
+      }
+    }
+  }
+
+  // 누락된 기존 풀 계산
+  const matchedIds = new Set(poolEntries.filter(p => p.resolved && p.resolved.pool).map(p => p.resolved.pool.id));
+  const missingPools = (state.pools || []).filter(p => !matchedIds.has(p.id));
+
+  return {
+    kind: 'snapshot',
+    refYmd,
+    periodStart,
+    periodEnd,
+    pools: poolEntries,
+    missingPools,
+    reservations: resEntries,
+    logs: logEntries,
+    ignoredTransferLogs,
+    schedules: scheduleEntries
+  };
+}
+
 function parseSingleFlexibleTx(text) {
-  // 1) 정정: [풀명칭] = 금액
-  const corrM = text.match(/^정정\s+(.+?)\s*=\s*([+-]?[\d,.]+(?:만|천)?원?)$/);
-  if (corrM) {
-    const targetPool = state.pools.find(p => p.name.includes(corrM[1].trim()));
-    const val = parseKoreanAmountToken(corrM[2]);
-    if (targetPool && val !== null) {
-      return { kind: 'correct', pool: targetPool, amount: val };
+  // 0) 풀 단일 명령 (+, -, 정정)
+  const poolOp = parsePoolCommandLine(text);
+  if (poolOp) {
+    if (poolOp.kind === 'pool_snap_set') {
+      const resolved = resolvePoolSmart(poolOp.rawName, poolOp.poolType);
+      return { kind: 'pool_batch', ops: [Object.assign({}, poolOp, { resolved })], missingPools: [] };
     }
+    return poolOp;
   }
 
-  // 2) 이체: 이체 A B 금액
-  const trM = text.match(/^이체\s+(\S+)\s+(\S+)\s+([\d,.]+(?:만|천)?원?)$/);
-  if (trM) {
-    const fromP = state.pools.find(p => p.name.includes(trM[1]));
-    const toP = state.pools.find(p => p.name.includes(trM[2]));
-    const amt = parseKoreanAmountToken(trM[3]);
-    if (fromP && toP && amt !== null) {
-      return { kind: 'transfer', fromPool: fromP, toPool: toP, amount: amt };
-    }
-  }
+  // 1) 이체: 유연한 어순/화살표/조사 지원 + 실패 시 지출 폴백 차단
+  const trCmd = parseTransferCommand(text);
+  if (trCmd) return trCmd;
 
-  // 3) 유연한 일반 거래 파서 (순서 무관: 금액, 입출금/수단, 수입/지출, 내용)
+  // 2) 유연한 일반 거래 파서 (순서 무관: 금액, 입출금/수단, 수입/지출, 내용)
   const tokens = text.split(/\s+/).filter(Boolean);
   let amount = null;
   let type = '지출';
@@ -290,7 +786,7 @@ function parseSingleFlexibleTx(text) {
     if (tok === '수입' || tok === '입금') { type = '수입'; return; }
     if (tok === '지출' || tok === '출금') { type = '지출'; return; }
     if (tok === '입출금') {
-      if (!matchedPool) matchedPool = state.pools.find(p => p.type === 'ovd') || state.pools[0];
+      if (!matchedPool) matchedPool = state.pools.find(p => p.name === '입출금') || state.pools.find(p => p.type === 'ovd') || state.pools[0];
       return;
     }
     if (amount === null) {
@@ -301,13 +797,15 @@ function parseSingleFlexibleTx(text) {
       }
     }
     if (!matchedPool) {
-      const foundPool = state.pools.find(p => p.name.includes(tok) || (tok === '토스' && p.name.includes('토스')) || (tok === '카드' && p.type === 'crd') || (tok === '식비' && p.name.includes('식비')));
-      if (foundPool) { matchedPool = foundPool; return; }
+      const res = resolvePoolSmart(tok);
+      if (res.status === 'matched') { matchedPool = res.pool; return; }
+      const fallback = state.pools.find(p => p.name.includes(tok) || (tok === '토스' && p.name.includes('토스')) || (tok === '카드' && p.type === 'crd') || (tok === '식비' && p.name.includes('식비')));
+      if (fallback) { matchedPool = fallback; return; }
     }
     descTokens.push(tok);
   });
 
-  if (amount === null) amount = 10000; // 유연한 기본값으로 버튼이 막히지 않도록 처리
+  if (amount === null) amount = 10000;
   const poolName = matchedPool ? matchedPool.name : (state.pools[1] ? state.pools[1].name : '기본 계좌');
   const desc = descTokens.join(' ').trim() || '간편 거래';
   const isGrocery = /(장보기|마트|쿠팡|오아시스|컬리|트레이더스|코스트코|토스쇼핑)/.test(desc);
@@ -322,21 +820,38 @@ function parseFlexibleQuickInput(raw) {
     .trim();
   if (!text) return { error: '입력 내용을 작성하거나 샘플 버튼을 눌러 주세요.' };
 
-  // 0) 파이프(|) 구분 거래 로그 (줄바꿈이 누락되어 한 줄로 이어진 붙여넣기도 지원)
+  // 0) 전체 스냅샷 붙여넣기 감지
+  if (isFullSnapshotText(text)) {
+    return parseFullSnapshot(text);
+  }
+
+  // 0-1) [멀티풀 잔액] 블록 또는 다중 풀 관리 구문 감지
+  const poolBatch = parseMultiPoolBatch(text);
+  if (poolBatch) {
+    if (poolBatch.ops.length === 1 && ['correct', 'pool_add', 'pool_delete', 'pool_error'].includes(poolBatch.ops[0].kind)) {
+      return poolBatch.ops[0];
+    }
+    return poolBatch;
+  }
+
+  // 0-2) 파이프(|) 구분 거래 로그
   if (text.includes('|')) {
     const pipeTxs = parsePipeBatchTransactions(text);
     if (pipeTxs.length === 1) return pipeTxs[0];
     if (pipeTxs.length > 1) return { kind: 'batch_tx', txs: pipeTxs };
   }
 
-  // 0-1) 여러 줄 또는 세미콜론(;) 구분 간편 입력 일괄 처리
+  // 0-3) 여러 줄 또는 세미콜론(;) 구분 간편 입력 일괄 처리
   if (/[\r\n;]/.test(text)) {
     const lines = text.split(/\r?\n|;/).map(s => s.trim()).filter(Boolean);
     if (lines.length > 1) {
       const parsedItems = lines.map(l => parseSingleFlexibleTx(l));
+      const errItem = parsedItems.find(it => it.error || it.kind === 'transfer_error' || it.kind === 'pool_error');
+      if (errItem) return errItem;
       if (parsedItems.every(it => it.kind === 'tx')) {
         return { kind: 'batch_tx', txs: parsedItems };
       }
+      return { kind: 'batch_mixed', items: parsedItems };
     }
   }
 
@@ -344,11 +859,10 @@ function parseFlexibleQuickInput(raw) {
 }
 
 function fillSampleGroceryTx() {
-  const inp = document.querySelector('[data-ref="quickTxInput"]');
-  if (!inp) return;
-  inp.value = '장보기 4.5만 토스';
-  updateQuickPreview();
-  showToast('장보기 샘플 문구를 채웠습니다. 거래 반영을 눌러 보세요.');
+  if (typeof syncQuickInputValue === 'function') {
+    syncQuickInputValue('장보기 4.5만 토스');
+  }
+  showToast('장보기 샘플 문구를 채웠습니다. 반영 실행을 눌러 보세요.');
 }
 
 
@@ -1775,4 +2289,53 @@ function parseDataRestoreText(rawText) {
   });
 
   return { logTxs, resItems };
+}
+
+
+function sortDataCollection(type, list, order = 'desc') {
+  const items = Array.isArray(list) ? list.slice() : [];
+  const dir = order === 'asc' ? 1 : -1;
+  if (type === 'logs') return sortLogsByDateTime(items, order);
+
+  if (type === 'reservations') {
+    const refYmd = typeof TODAY === 'string' ? TODAY : '2026-12-28';
+    return items
+      .map((item, idx) => ({
+        item,
+        idx,
+        key: inferSmartYmd(item && item.date, refYmd) || '0000-00-00'
+      }))
+      .sort((a, b) => (a.key !== b.key ? (a.key < b.key ? -dir : dir) : a.idx - b.idx))
+      .map(x => x.item);
+  }
+
+  if (type === 'groceries') {
+    return items
+      .map((item, idx) => ({
+        item,
+        idx,
+        key: String((item && item.stockedDate) || '').trim() || '0000-00-00'
+      }))
+      .sort((a, b) => (a.key !== b.key ? (a.key < b.key ? -dir : dir) : a.idx - b.idx))
+      .map(x => x.item);
+  }
+
+  if (type === 'schedules') {
+    // '상시'(날짜 미지정) 항목은 정렬 방향과 무관하게 항상 맨 아래 고정
+    return items
+      .map((item, idx) => {
+        const d = String((item && item.date) || '').trim();
+        const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(d);
+        return { item, idx, hasDate, key: hasDate ? d : '' };
+      })
+      .sort((a, b) => {
+        if (a.hasDate !== b.hasDate) return a.hasDate ? -1 : 1;
+        if (!a.hasDate) return a.idx - b.idx;
+        if (a.key !== b.key) return a.key < b.key ? -dir : dir;
+        return a.idx - b.idx;
+      })
+      .map(x => x.item);
+  }
+
+  return items;
 }
