@@ -32,6 +32,7 @@ function renderAll() {
     periodBanner.title = periodEditMode ? '다시 터치하면 기본 표시로 돌아갑니다' : '터치하여 예산 관리기간 수정';
   }
   updateTimeStatusBanner();
+  if (typeof renderGlobalQuickPanel === 'function') renderGlobalQuickPanel();
   renderDashboardTab(sum);
   renderGroceryTab();
   renderAnalyticsTab();
@@ -72,89 +73,7 @@ function renderDashboardTab(sum) {
   `);
 
   // 2) 간편 텍스트 거래 입력기 + 장보기 드로어
-  let drawerHtml = '';
-  if (quickDrawer) {
-    drawerHtml = `
-      <div class="drawer-box">
-        <div class="row-between" style="margin-bottom:var(--space-sm);">
-          <strong>구입 품목 입력 드로어 (${escHtml(quickDrawer.txDesc)} · ${fmtWon(quickDrawer.txAmount)})</strong>
-          <button type="button" class="btn btn-sm btn-sub" onclick="closeQuickDrawer()">닫기</button>
-        </div>
-        <div class="row" style="margin-bottom:var(--space-sm);">
-          <div class="field-group" style="width:170px;">
-            <label class="field-label" for="drawerStockInput">입고(예정)일</label>
-            <input class="input input-sm" type="date" id="drawerStockInput" value="${escHtml(quickDrawer.stockedDate)}" onchange="quickDrawer.stockedDate=this.value; updateDrawerPreview()">
-          </div>
-          <div class="field-group" style="flex:1; min-width:220px;">
-            <label class="field-label" for="drawerBulkTextarea">여러 줄 텍스트 블록 일괄 입력</label>
-            <textarea class="input" id="drawerBulkTextarea" data-ref="drawerBulkTextarea" rows="3" oninput="updateDrawerPreview()">${escHtml(quickDrawer.bulkText)}</textarea>
-          </div>
-        </div>
-        <div class="preview-strip" id="drawerBulkPreview" data-ref="drawerBulkPreview"></div>
-        <div class="row" style="margin-top:var(--space-sm); justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" onclick="saveDrawerBulkItems()">텍스트 블록 일괄 저장</button>
-        </div>
-        <div style="margin-top:var(--space-md); padding-top:var(--space-sm); border-top:1px dashed var(--outline-variant);">
-          <div class="field-label" style="margin-bottom:var(--space-xs);">개별 품목 단건 추가</div>
-          <div class="row">
-            <div class="field-group" style="flex:1; min-width:130px;">
-              <label class="field-label" for="drSingleName">품목명</label>
-              <input class="input input-sm" id="drSingleName" value="${escHtml(quickDrawer.singleName)}" oninput="quickDrawer.singleName=this.value" placeholder="예: 애호박">
-            </div>
-            <div class="field-group" style="width:76px;">
-              <label class="field-label" for="drSingleQty">수량</label>
-              <input class="input input-sm" type="number" id="drSingleQty" value="${quickDrawer.singleQtyNum}" oninput="quickDrawer.singleQtyNum=this.value">
-            </div>
-            <div class="field-group" style="width:72px;">
-              <label class="field-label" for="drSingleUnit">단위</label>
-              <input class="input input-sm" id="drSingleUnit" value="${escHtml(quickDrawer.singleQtyUnit)}" oninput="quickDrawer.singleQtyUnit=this.value">
-            </div>
-            <div class="field-group" style="width:108px;">
-              <label class="field-label" for="drSingleStorage">보관유형</label>
-              <select class="input input-sm" id="drSingleStorage" onchange="quickDrawer.singleStorage=this.value; quickDrawer.singleExpiry=defaultExpiryByStorage(this.value, quickDrawer.stockedDate); renderAll()">
-                ${['냉장', '냉동', '냉장해동', '실온'].map(s => `<option value="${s}" ${quickDrawer.singleStorage === s ? 'selected' : ''}>${s}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field-group" style="width:118px;">
-              <label class="field-label" for="drSingleCat">품목유형</label>
-              <select class="input input-sm" id="drSingleCat" onchange="quickDrawer.singleCategory=this.value">
-                ${state.itemCategories.filter(c => c.kind !== 'equipment').map(c => `<option value="${escHtml(c.name)}" ${quickDrawer.singleCategory === c.name ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field-group" style="width:92px;">
-              <label class="field-label" for="drSinglePrice">가격(원)</label>
-              <input class="input input-sm" type="number" id="drSinglePrice" value="${quickDrawer.singlePrice}" oninput="quickDrawer.singlePrice=this.value">
-            </div>
-          </div>
-          <div class="action-bar">
-            <div class="action-bar-left">
-              <button type="button" class="btn btn-sm btn-danger" onclick="closeQuickDrawer()">삭제(폐기)</button>
-            </div>
-            <div class="action-bar-right">
-              <button type="button" class="btn btn-sm btn-sub" onclick="closeQuickDrawer()">취소</button>
-              <button type="button" class="btn btn-sm" onclick="saveDrawerSingleItem()">개별 품목 저장</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  cards['dash-quick'] = wrapCard('dashboard', 'dash-quick', '간편 텍스트 거래 입력', '입력 형식에 막히지 않는 유연한 파서 (장보기·마트·쿠팡 입력 시 품목 드로어 자동 오픈)', `
-    <div class="${isViewer() ? 'viewer-hidden' : ''}">
-      <div class="row">
-        <div class="field-group" style="flex:1; min-width:220px;">
-          <label class="field-label" for="quickTxInput">거래 문구 (예: 입출금 4.5만 장보기 / 여러 건은 Shift+Enter 줄바꿈 또는 파이프(|) 로그 붙여넣기)</label>
-          <textarea class="input" id="quickTxInput" data-ref="quickTxInput" rows="2" placeholder="입출금 4.5만 장보기" oninput="updateQuickPreview()" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();submitQuickTx();}" style="resize:vertical; min-height:44px;"></textarea>
-        </div>
-        <button type="button" class="btn btn-outline" onclick="fillSampleGroceryTx()">장보기 샘플 채우기</button>
-        <button type="button" class="btn" onclick="submitQuickTx()">거래 반영</button>
-      </div>
-      <div class="preview-strip" id="quickTxPreview" data-ref="quickTxPreview" style="display:none;"></div>
-      ${drawerHtml}
-    </div>
-    ${isViewer() ? '<div class="muted">뷰어 모드에서는 거래 입력이 숨겨집니다.</div>' : ''}
-  `);
+  cards['dash-quick'] = wrapCard('dashboard', 'dash-quick', '간편 텍스트 입력', '거래 · 풀 간 이체 · 풀(+/-/정정) · 멀티풀 블록 · 전체 스냅샷 붙여넣기 지원', renderQuickInputCoreHtml('dash'));
 
   // 3) 다중 OVD (기준 계좌) & 연결 VIR (세부 예산) 현황 (카드형 + 터치 시 칩 변환 편집)
   const ovds = state.pools.filter(p => p.type === 'ovd');
@@ -370,63 +289,80 @@ function renderDashboardTab(sum) {
     ${otherPoolsHtml}
   `, `<button type="button" class="btn btn-sm ${isAdmin() ? '' : 'viewer-hidden'}" onclick="openDashPoolNew(event)">+ 새 풀 등록</button>`);
 
-  // 4) 최근 거래, 출금 예정, 3일 이내 기한 임박 식재료 요약
+  // 4) 예약 내역 (데이터 관리 탭과 동일한 기능 공유)
+  cards['dash-reservations'] = renderDataSectionCard('reservations', 'dash-reservations', '예약 내역', r => {
+    const crdPoolByName = !r.crdPoolId ? (state.pools || []).find(p => p.type === 'crd' && p.name === r.poolName) : null;
+    const cardCycleKind = (crdPoolByName && !r.executed && typeof getCrdReservationCycleKind === 'function')
+      ? getCrdReservationCycleKind(r, crdPoolByName)
+      : '';
+    const accumBadge = r.crdLinkRole === 'accum'
+      ? (r.crdCycleKind === 'next'
+        ? '<span class="badge badge-neutral">차기누계연동</span>'
+        : '<span class="badge badge-info">당기누계연동</span>')
+      : (r.crdLinkRole === 'settle' ? '<span class="badge badge-danger">청구확정</span>' : '');
+    const cardCycleBadge = cardCycleKind === 'current'
+      ? '<span class="badge badge-info">당기카드반영</span>'
+      : (cardCycleKind === 'next' ? '<span class="badge badge-neutral">차기카드반영</span>' : '');
+    const accumBreakdown = (r.crdLinkRole === 'accum' && !r.executed)
+      ? `<span class="muted" style="font-size:0.78rem;">(거래 ${(Number(r.crdLogSum) || 0).toLocaleString('ko-KR')} + 예약 ${(Number(r.crdResSum) || 0).toLocaleString('ko-KR')})</span>`
+      : '';
+    return `
+      <span class="badge ${r.executed ? 'badge-ok' : (crdPoolByName ? 'badge-info' : (r.includeInReserve ? 'badge-warn' : 'badge-neutral'))}">${r.executed ? '집행완료' : (crdPoolByName ? '카드청구합산' : (r.includeInReserve ? '예약금 포함' : '제외'))}</span>
+      ${accumBadge}${cardCycleBadge}
+      <span class="muted">${escHtml(r.date)}</span>
+      <strong>${escHtml(r.title)}</strong>
+      <span class="muted">(${escHtml(r.poolName)})</span>
+      <span class="num-tabular">${fmtWon(r.amount)}</span>
+      ${accumBreakdown}
+      ${isAdmin() && !r.executed ? `
+        <span class="chip-row" style="margin-left:auto;">
+          <button type="button" class="btn btn-sm" onclick="executeReservationItem('${r.id}', event)">집행</button>
+        </span>
+      ` : ''}
+    `;
+  }, 'dashboard');
+
+  // 5) 최근 거래내역 단독 요약 카드 + 데이터 관리 이동 버튼
   const recent3 = (typeof sortLogsByDateTime === 'function' ? sortLogsByDateTime(state.logs, 'desc') : state.logs).slice(0, 3);
-  const upcomingRes = state.reservations.filter(r => !r.executed && r.type === '지출' && (Number(r.amount) || 0) > 0).slice(0, 3);
+  cards['dash-summaries'] = wrapCard('dashboard', 'dash-summaries', '최근 거래내역', '최신 거래 3건 요약', `
+    ${recent3.length === 0 ? '<div class="muted">등록된 거래내역이 없습니다.</div>' : recent3.map(l => `
+      <div class="list-row">
+        <div class="list-main">
+          <span class="badge ${l.type === '수입' ? 'badge-ok' : 'badge-neutral'}">${l.type}</span>
+          <span class="muted">${escHtml(l.date)}${l.time ? ' ' + escHtml(formatTimeToMin(l.time)) : ''}</span>
+          <strong>${escHtml(l.desc)}</strong>
+          <span class="muted">(${escHtml(l.method)})</span>
+        </div>
+        <span class="num-tabular">${l.type === '수입' ? '+' : '-'}${fmtWon(l.amount)}</span>
+      </div>
+    `).join('')}
+  `, `<button type="button" class="btn btn-sm btn-outline" onclick="jumpToDataSection('data-logs')">거래내역 관리로 이동</button>`);
+
+  // 6) 기한 임박 식재료 별도 요약 카드 + 식자재 탭 이동 버튼
   const urgentItems = state.groceries.filter(g => {
     if (g.status === '소진' || isNonFoodCategory(g.category)) return false;
     const d = diffDaysFromToday(g.expiryDate);
     return d !== null && d <= 3;
   }).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate)).slice(0, 3);
 
-  cards['dash-summaries'] = wrapCard('dashboard', 'dash-summaries', '최근 거래 · 출금 예정 · 기한 임박 식재료', '3일 이내 소진이 필요한 식재료 최대 3건 요약', `
-    <div class="three-col-split">
-      <div>
-        <div class="field-label" style="margin-bottom:var(--space-xs);">최근 거래 (3건)</div>
-        ${recent3.map(l => `
-          <div class="list-row">
-            <div class="list-main">
-              <span class="badge ${l.type === '수입' ? 'badge-ok' : 'badge-neutral'}">${l.type}</span>
-              <span>${escHtml(l.desc)}</span>
-            </div>
-            <span class="num-tabular">${l.type === '수입' ? '+' : '-'}${fmtWon(l.amount)}</span>
+  cards['dash-expiry-groceries'] = wrapCard('dashboard', 'dash-expiry-groceries', '기한 임박 식재료 (3일 이내)', '3일 이내 소진이 필요한 식재료 최대 3건 요약', `
+    ${urgentItems.length === 0 ? '<div class="muted">3일 이내 임박 품목이 없습니다.</div>' : urgentItems.map(g => {
+      const d = diffDaysFromToday(g.expiryDate);
+      return `
+        <div class="list-row">
+          <div class="list-main">
+            <span class="badge ${d <= 1 ? 'badge-danger' : 'badge-warn'}">${d < 0 ? 'D+' + Math.abs(d) : (d === 0 ? 'D-Day' : 'D-' + d)}</span>
+            <strong>${escHtml(g.name)}</strong>
+            <span class="muted">(${g.qtyNum}${escHtml(g.qtyUnit)})</span>
           </div>
-        `).join('')}
-      </div>
-      <div>
-        <div class="field-label" style="margin-bottom:var(--space-xs);">다가오는 출금 예정</div>
-        ${upcomingRes.map(r => `
-          <div class="list-row">
-            <div class="list-main">
-              <span class="badge badge-warn">${escHtml(r.date)}</span>
-              <span>${escHtml(r.title)}</span>
-            </div>
-            <span class="num-tabular">${fmtWon(r.amount)}</span>
-          </div>
-        `).join('')}
-      </div>
-      <div>
-        <div class="row-between" style="margin-bottom:var(--space-xs);">
-          <span class="field-label">기한 임박 식재료 (3일 이내)</span>
-          <button type="button" class="btn btn-sm btn-outline" onclick="switchTab('grocery')">식자재 탭 바로가기</button>
+          <span class="badge badge-${g.storage === '냉동' ? 'frozen' : g.storage === '냉장' ? 'fridge' : g.storage === '냉장해동' ? 'thaw' : 'room'}">${g.storage}</span>
         </div>
-        ${urgentItems.length === 0 ? '<div class="muted">3일 이내 임박 품목이 없습니다.</div>' : urgentItems.map(g => {
-          const d = diffDaysFromToday(g.expiryDate);
-          return `
-            <div class="list-row">
-              <div class="list-main">
-                <span class="badge ${d <= 1 ? 'badge-danger' : 'badge-warn'}">${d < 0 ? 'D+' + Math.abs(d) : (d === 0 ? 'D-Day' : 'D-' + d)}</span>
-                <span>${escHtml(g.name)} (${g.qtyNum}${escHtml(g.qtyUnit)})</span>
-              </div>
-              <span class="badge badge-${g.storage === '냉동' ? 'frozen' : g.storage === '냉장' ? 'fridge' : g.storage === '냉장해동' ? 'thaw' : 'room'}">${g.storage}</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `);
+      `;
+    }).join('')}
+  `, `<button type="button" class="btn btn-sm btn-outline" onclick="switchTab('grocery')">식자재 탭 바로가기</button>`);
 
   container.innerHTML = state.cardOrder.dashboard.map(id => cards[id] || '').join('');
+  updateQuickPreview(true);
   if (quickDrawer) updateDrawerPreview();
 }
 
