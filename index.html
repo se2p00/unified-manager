@@ -19,6 +19,7 @@
       </div>
       <div class="header-actions">
         <span class="role-pill" id="headerRoleBadge">권한: 어드민</span>
+        <button type="button" class="btn btn-sm" id="globalQuickToggleBtn" onclick="toggleGlobalQuickBar()">⚡ 간편 입력</button>
         <button type="button" class="btn btn-sm btn-outline" id="themeToggleBtn" onclick="toggleTheme()">다크모드</button>
       </div>
     </header>
@@ -30,6 +31,8 @@
       <button type="button" class="tab-btn" data-tab="data" onclick="switchTab('data')">데이터관리</button>
       <button type="button" class="tab-btn" data-tab="settings" onclick="switchTab('settings')">설정</button>
     </nav>
+
+    <section class="global-quick-panel" id="globalQuickPanel" style="display:none;" aria-label="공통 간편 텍스트 입력기"></section>
 
     <main>
       <section class="tab-panel active" id="tab-dashboard">
