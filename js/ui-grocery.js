@@ -1,3 +1,11 @@
+let groceryTabSortOrder = 'desc';
+function toggleGroceryTabSortOrder(e) {
+  if (e) e.stopPropagation();
+  groceryTabSortOrder = groceryTabSortOrder === 'desc' ? 'asc' : 'desc';
+  renderAll();
+  showToast(groceryTabSortOrder === 'desc' ? '재고 목록을 입고일 최신순으로 정렬했습니다.' : '재고 목록을 입고일 과거순으로 정렬했습니다.');
+}
+
 function openGroceryAddMode(mode) {
   groceryInputMode = groceryInputMode === mode ? 'none' : mode;
   if (mode === 'chip') {
@@ -676,6 +684,9 @@ function renderGroceryTab() {
           ${state.itemCategories.map(c => `<option value="${escHtml(c.name)}" ${groceryFilter.category === c.name ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
         </select>
       </div>
+      <div class="chip-row" style="padding-top:18px;">
+        <button type="button" class="btn btn-sm btn-outline" onclick="toggleGroceryTabSortOrder(event)">${groceryTabSortOrder === 'desc' ? '정렬: 최신순 ↓' : '정렬: 과거순 ↑'}</button>
+      </div>
     </div>
     <div id="grocInventoryListWrap">${buildGroceryListSectionHtml()}</div>
   `);
@@ -692,10 +703,11 @@ function buildGroceryListSectionHtml() {
     if (groceryFilter.search && !g.name.toLowerCase().includes(groceryFilter.search.toLowerCase())) return false;
     return true;
   }).sort((a, b) => {
+    const da = String(a.stockedDate || '').trim() || '0000-00-00';
+    const db = String(b.stockedDate || '').trim() || '0000-00-00';
+    if (da !== db) return groceryTabSortOrder === 'asc' ? da.localeCompare(db) : db.localeCompare(da);
     if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
-    if (a.expiryDate) return -1;
-    if (b.expiryDate) return 1;
-    return (b.stockedDate || '').localeCompare(a.stockedDate || '');
+    return 0;
   });
 
   const groceryLimit = 5;
