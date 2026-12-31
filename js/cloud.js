@@ -90,6 +90,7 @@ function loginWithGoogle() {
       const user = result.user;
       showToast(`환영합니다, ${user.displayName || user.email}님!`);
       checkAndReloadStateForUser(user);
+      updateHeaderAuthUI(user);
     })
     .catch((error) => {
       console.error("Google login error:", error);
@@ -100,13 +101,17 @@ function loginWithGoogle() {
 function logoutGoogle() {
   if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
     showToast('로그아웃되었습니다.');
+    currentAuthUser = null;
+    updateHeaderAuthUI(null);
     checkAndReloadStateForUser(null);
     return;
   }
   firebase.auth().signOut()
     .then(() => {
-      showToast('로그아웃되었습니다. 체험용 목업 모드로 전환합니다.');
+      currentAuthUser = null;
+      updateHeaderAuthUI(null);
       checkAndReloadStateForUser(null);
+      showToast('로그아웃되었습니다. 체험용 목업 모드로 전환합니다.');
     })
     .catch((error) => {
       showToast('로그아웃 실패: ' + error.message);
@@ -143,6 +148,7 @@ function checkAndReloadStateForUser(user) {
     }
   }
   renderAll();
+  updateHeaderAuthUI(user);
 }
 
 function createMockStateForGuest(email) {
@@ -186,7 +192,6 @@ function toggleFirebaseSync() {
 }
 
 function disconnectFirebaseSync() {
-  toast = ...;
   state.firebaseConnected = false;
   persistState();
   renderAll();
