@@ -180,6 +180,9 @@ function normalizeState(raw) {
   const def = createDefaultState();
   if (!raw || typeof raw !== 'object') return def;
   const merged = Object.assign({}, def, raw);
+  if (!merged.firebaseConfigText || merged.firebaseConfigText.includes('DemoKey') || merged.firebaseConfigText.includes('REDACTED') || merged.firebaseConfigText.length < 50) {
+    merged.firebaseConfigText = def.firebaseConfigText;
+  }
   if (!merged.collapsedCards || typeof merged.collapsedCards !== 'object') merged.collapsedCards = {};
   if (!merged.lastUpdated || typeof merged.lastUpdated !== 'string') merged.lastUpdated = getCurrentTimestampSec();
       if (!merged.cardOrder) merged.cardOrder = def.cardOrder;
