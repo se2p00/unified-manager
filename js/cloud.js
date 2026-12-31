@@ -2,7 +2,6 @@ const ADMIN_EMAILS = ['se2p00@gmail.com', 'beeeean499@gmail.com'];
 
 function getFirebaseConfig() {
   try {
-    // 1. Try reading directly from DOM textarea if present
     const cfgTa = document.querySelector('[data-ref="fbCfgTa"]');
     if (cfgTa && cfgTa.value && cfgTa.value.trim()) {
       const parsed = JSON.parse(cfgTa.value);
@@ -11,7 +10,6 @@ function getFirebaseConfig() {
         return parsed;
       }
     }
-    // 2. Fallback to state.firebaseConfigText
     if (state && state.firebaseConfigText) {
       const parsed = JSON.parse(state.firebaseConfigText);
       if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
@@ -27,9 +25,7 @@ function getFirebaseConfig() {
 function initFirebaseApp() {
   if (typeof firebase === 'undefined') return false;
   const cfg = getFirebaseConfig();
-  if (!cfg) {
-    return false;
-  }
+  if (!cfg) return false;
 
   try {
     if (firebase.apps.length) {
@@ -50,7 +46,6 @@ function initFirebaseApp() {
   }
 }
 
-// Try initial init if config exists
 try {
   initFirebaseApp();
 } catch (e) {}
@@ -85,7 +80,7 @@ function loginWithGoogle() {
     return;
   }
   if (!initFirebaseApp()) {
-    showToast('설정 탭의 [Firebase Config JSON] 입력란에 본인의 올바른 Firebase JSON을 입력해 주세요.');
+    showToast('설정 탭의 [Firebase Config JSON]을 확인해 주세요.');
     switchTab('settings');
     return;
   }
@@ -98,7 +93,7 @@ function loginWithGoogle() {
     })
     .catch((error) => {
       console.error("Google login error:", error);
-      showToast('로그인 실패: ' + error.message);
+      showToast(`로그인 실패 [${error.code}]: ${error.message}`);
     });
 }
 
@@ -191,6 +186,7 @@ function toggleFirebaseSync() {
 }
 
 function disconnectFirebaseSync() {
+  toast = ...;
   state.firebaseConnected = false;
   persistState();
   renderAll();
