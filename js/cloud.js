@@ -2,26 +2,39 @@ const ADMIN_EMAILS = ['se2p00@gmail.com', 'beeeean499@gmail.com'];
 
 function getFirebaseConfig() {
   try {
+    // 1. Try reading directly from DOM textarea if present
+    const cfgTa = document.querySelector('[data-ref="fbCfgTa"]');
+    if (cfgTa && cfgTa.value && cfgTa.value.trim()) {
+      const parsed = JSON.parse(cfgTa.value);
+      if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
+        state.firebaseConfigText = cfgTa.value;
+        return parsed;
+      }
+    }
+    // 2. Fallback to state.firebaseConfigText
     if (state && state.firebaseConfigText) {
       const parsed = JSON.parse(state.firebaseConfigText);
       if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
         return parsed;
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    console.error("Config parse error:", e);
+  }
   return null;
 }
 
 function initFirebaseApp() {
   if (typeof firebase === 'undefined') return false;
   const cfg = getFirebaseConfig();
-  if (!cfg) return false;
+  if (!cfg) {
+    return false;
+  }
 
   try {
     if (firebase.apps.length) {
       const app = firebase.app();
       if (!app.options || app.options.apiKey !== cfg.apiKey) {
-        // Re-initialize with new config if apiKey differs
         app.delete().then(() => {
           firebase.initializeApp(cfg);
         }).catch(() => {});
@@ -72,7 +85,7 @@ function loginWithGoogle() {
     return;
   }
   if (!initFirebaseApp()) {
-    showToast('설정 탭에서 본인의 Firebase 프로젝트 Config JSON을 올바르게 입력 후 연동 저장해 주세요.');
+    showToast('설정 탭의 [Firebase Config JSON] 입력란에 본인의 올바른 Firebase JSON을 입력해 주세요.');
     switchTab('settings');
     return;
   }
@@ -170,7 +183,6 @@ function toggleFirebaseSync() {
   if (doc) state.firebaseDocId = doc.value.trim() || 'main';
   state.firebaseConnected = !state.firebaseConnected;
   persistState();
-  // Re-initialize firebase app with new config immediately
   try {
     initFirebaseApp();
   } catch (e) {}
