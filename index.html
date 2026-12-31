@@ -18,6 +18,7 @@
         <div class="app-subtitle time-status-bar" id="timeStatusBanner">현재 시각 --:-- · 최종 업데이트 --:--</div>
       </div>
       <div class="header-actions">
+        <div id="authActionContainer" style="display:inline-flex; gap:6px; margin-right:4px;"></div>
         <span class="role-pill" id="headerRoleBadge">권한: 어드민</span>
         <button type="button" class="btn btn-sm" id="globalQuickToggleBtn" onclick="toggleGlobalQuickBar()">⚡ 간편 입력</button>
         <button type="button" class="btn btn-sm btn-outline" id="themeToggleBtn" onclick="toggleTheme()">다크모드</button>
@@ -55,7 +56,10 @@
 
   <div class="toast" id="toastBox" role="status" aria-live="polite"></div>
 
-    <script src="js/store.js"></script>
+    <!-- Firebase App & Auth SDK (Compat) -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <script src="js/store.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/ui-common.js"></script>
   <script src="js/ui-grocery.js"></script>
