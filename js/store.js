@@ -95,7 +95,7 @@ function createDefaultState() {
     lastUpdated: getCurrentTimestampSec(),
     periodStart: '2026-12-15',
     periodEnd: '2027-01-14',
-    firebaseConfigText: `{\n  "apiKey": "AIzaSyDemoKey-HouseholdCenter",\n  "authDomain": "household-ledger.firebaseapp.com",\n  "projectId": "household-ledger"\n}`,
+        firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyAors13GZxS4Skx7BwHPZrCftA50k5Ikv8\",\n  \"authDomain\": \"unified-manager-webapp-proto.firebaseapp.com\",\n  \"projectId\": \"unified-manager-webapp-proto\",\n  \"storageBucket\": \"unified-manager-webapp-proto.firebasestorage.app\",\n  \"messagingSenderId\": \"94901343109\",\n  \"appId\": \"1:94901343109:web:73b7436920ef0e7a4faaec\",\n  \"measurementId\": \"G-KDYMMS96QH\"\n}`,
     firebaseDocId: 'family-main-2026',
     firebaseConnected: false,
     cardOrder: {
