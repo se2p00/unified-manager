@@ -130,6 +130,11 @@ async function initApp() {
     } catch (e) {}
   }
   state = normalizeState(loaded);
+  if (typeof initGoogleAuthListener === 'function') {
+    initGoogleAuthListener((user) => {
+      checkAndReloadStateForUser(user);
+    });
+  }
   let initChanged = false;
   if (typeof syncCrdReservations === 'function' && syncCrdReservations()) {
     initChanged = true;
