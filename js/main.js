@@ -117,40 +117,33 @@ function setupDashboardPoolLongPressDrag() {
 }
 
 async function initApp() {
-  let loaded = null;
-  try {
-    const rawLocal = localStorage.getItem(STORAGE_KEY);
-    if (rawLocal) loaded = JSON.parse(rawLocal);
-  } catch (e) {}
-  if (!loaded) {
-    try {
-      if (window.notebookAppApi && typeof window.notebookAppApi.getAppState === 'function') {
-        loaded = await window.notebookAppApi.getAppState();
-      }
-    } catch (e) {}
-  }
-  state = normalizeState(loaded);
-  if (typeof initGoogleAuthListener === 'function') {
-    initGoogleAuthListener((user) => {
-      checkAndReloadStateForUser(user);
-    });
-  }
-  let initChanged = false;
-  if (typeof syncCrdReservations === 'function' && syncCrdReservations()) {
-    initChanged = true;
-  }
-  if (typeof syncRecurringReservations === 'function' && syncRecurringReservations()) {
-    initChanged = true;
-  }
-  if (initChanged) {
-    persistState();
-  }
+  // 보안 및 프라이버시를 위해 초기 로드시에는 무조건 게스트(목업) 모드로 시작
+  state = normalizeState(createDefaultState());
+  state.role = 'viewer';
+
   applyTheme();
   setupGlobalCardLongPressDrag();
   setupDashboardPoolLongPressDrag();
   setupOutsideClickCancel();
   renderAll();
   startRealtimeClock();
+
+  if (typeof initGoogleAuthListener === 'function') {
+    initGoogleAuthListener((user) => {
+      checkAndReloadStateForUser(user);
+    });
+  } else {
+    let loaded = null;
+    try {
+      const rawLocal = localStorage.getItem(STORAGE_KEY);
+      if (rawLocal) loaded = JSON.parse(rawLocal);
+    } catch (e) {}
+    if (loaded) {
+      state = normalizeState(loaded);
+      renderAll();
+    }
+  }
+
   if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
     window.notebookAppApi.notifyAppReady();
   }
