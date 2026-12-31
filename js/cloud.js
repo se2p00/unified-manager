@@ -7,13 +7,18 @@ function parseConfigText(raw) {
     return JSON.parse(text);
   } catch (e1) {
     try {
-      text = text.replace(/^const\s+\w+\s*=\s*/, '');
-      text = text.replace(/^let\s+\w+\s*=\s*/, '');
-      text = text.replace(/^var\s+\w+\s*=\s*/, '');
-      text = text.replace(/;\s*$/, '');
-      const fn = new Function('return (' + text + ');');
-      const obj = fn();
-      if (obj && typeof obj === 'object') return obj;
+      // 1. Strip all JS comments (// ... and /* ... */)
+      text = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      
+      // 2. Extract content between first { and last }
+      const firstBrace = text.indexOf('{');
+      const lastBrace = text.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+        const objLiteral = text.substring(firstBrace, lastBrace + 1);
+        const fn = new Function('return (' + objLiteral + ');');
+        const obj = fn();
+        if (obj && typeof obj === 'object') return obj;
+      }
     } catch (e2) {
       console.error("Failed to parse config text:", e2);
     }
@@ -101,7 +106,7 @@ function loginWithGoogle() {
     return;
   }
   if (!initFirebaseApp()) {
-    showToast('설정 탭의 [Firebase Config JSON] 입력란에 Firebase 설정 코드를 확인해 주세요.');
+    showToast('설정 탭의 [Firebase Config JSON] 입력란에 파이어베이스 설정을 확인해 주세요.');
     switchTab('settings');
     return;
   }
@@ -217,5 +222,5 @@ function disconnectFirebaseSync() {
 }
 
 function loadFromCloudSim() {
-  showToast('최신 스냅샷을 클라우드에서플러그인 불러왔습니다.');
+  showToast('최신 스냅샷을 클라우드에서 불러왔습니다.');
 }
