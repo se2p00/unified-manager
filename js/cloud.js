@@ -1,17 +1,38 @@
 const ADMIN_EMAILS = ['se2p00@gmail.com', 'beeeean499@gmail.com'];
 
+function parseConfigText(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let text = raw.trim();
+  try {
+    return JSON.parse(text);
+  } catch (e1) {
+    try {
+      text = text.replace(/^const\s+\w+\s*=\s*/, '');
+      text = text.replace(/^let\s+\w+\s*=\s*/, '');
+      text = text.replace(/^var\s+\w+\s*=\s*/, '');
+      text = text.replace(/;\s*$/, '');
+      const fn = new Function('return (' + text + ');');
+      const obj = fn();
+      if (obj && typeof obj === 'object') return obj;
+    } catch (e2) {
+      console.error("Failed to parse config text:", e2);
+    }
+  }
+  return null;
+}
+
 function getFirebaseConfig() {
   try {
     const cfgTa = document.querySelector('[data-ref="fbCfgTa"]');
     if (cfgTa && cfgTa.value && cfgTa.value.trim()) {
-      const parsed = JSON.parse(cfgTa.value);
+      const parsed = parseConfigText(cfgTa.value);
       if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
         state.firebaseConfigText = cfgTa.value;
         return parsed;
       }
     }
     if (state && state.firebaseConfigText) {
-      const parsed = JSON.parse(state.firebaseConfigText);
+      const parsed = parseConfigText(state.firebaseConfigText);
       if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
         return parsed;
       }
@@ -80,7 +101,7 @@ function loginWithGoogle() {
     return;
   }
   if (!initFirebaseApp()) {
-    showToast('설정 탭의 [Firebase Config JSON]을 확인해 주세요.');
+    showToast('설정 탭의 [Firebase Config JSON] 입력란에 Firebase 설정 코드를 확인해 주세요.');
     switchTab('settings');
     return;
   }
@@ -90,7 +111,6 @@ function loginWithGoogle() {
       const user = result.user;
       showToast(`환영합니다, ${user.displayName || user.email}님!`);
       checkAndReloadStateForUser(user);
-      updateHeaderAuthUI(user);
     })
     .catch((error) => {
       console.error("Google login error:", error);
@@ -101,8 +121,6 @@ function loginWithGoogle() {
 function logoutGoogle() {
   if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
     showToast('로그아웃되었습니다.');
-    currentAuthUser = null;
-    updateHeaderAuthUI(null);
     checkAndReloadStateForUser(null);
     return;
   }
@@ -199,5 +217,5 @@ function disconnectFirebaseSync() {
 }
 
 function loadFromCloudSim() {
-  showToast('최신 스냅샷을 클라우드에서 불러왔습니다.');
+  showToast('최신 스냅샷을 클라우드에서플러그인 불러왔습니다.');
 }
