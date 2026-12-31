@@ -4,7 +4,7 @@ function getFirebaseConfig() {
   try {
     if (state && state.firebaseConfigText) {
       const parsed = JSON.parse(state.firebaseConfigText);
-      if (parsed && parsed.apiKey && parsed.apiKey !== "AIzaSyDemoKey-HouseholdCenter") {
+      if (parsed && parsed.apiKey && parsed.apiKey !== "[REDACTED_API_KEY]" && parsed.apiKey.length > 10) {
         return parsed;
       }
     }
@@ -14,16 +14,23 @@ function getFirebaseConfig() {
 
 function initFirebaseApp() {
   if (typeof firebase === 'undefined') return false;
-  if (firebase.apps.length) {
-    return true;
-  }
   const cfg = getFirebaseConfig();
-  if (!cfg) {
-    return false;
-  }
+  if (!cfg) return false;
+
   try {
-    firebase.initializeApp(cfg);
-    return true;
+    if (firebase.apps.length) {
+      const app = firebase.app();
+      if (!app.options || app.options.apiKey !== cfg.apiKey) {
+        // Re-initialize with new config if apiKey differs
+        app.delete().then(() => {
+          firebase.initializeApp(cfg);
+        }).catch(() => {});
+      }
+      return true;
+    } else {
+      firebase.initializeApp(cfg);
+      return true;
+    }
   } catch (e) {
     console.error("Firebase init error:", e);
     return false;
@@ -65,7 +72,7 @@ function loginWithGoogle() {
     return;
   }
   if (!initFirebaseApp()) {
-    showToast('설정 탭에서 본인의 Firebase 프로젝트 Config JSON을 입력해 주세요. (데모 키로는 구글 로그인이 불가합니다)');
+    showToast('설정 탭에서 본인의 Firebase 프로젝트 Config JSON을 올바르게 입력 후 연동 저장해 주세요.');
     switchTab('settings');
     return;
   }
@@ -163,8 +170,12 @@ function toggleFirebaseSync() {
   if (doc) state.firebaseDocId = doc.value.trim() || 'main';
   state.firebaseConnected = !state.firebaseConnected;
   persistState();
+  // Re-initialize firebase app with new config immediately
+  try {
+    initFirebaseApp();
+  } catch (e) {}
   renderAll();
-  showToast(state.firebaseConnected ? 'Firebase 클라우드 연동 시뮬레이션을 연결했습니다.' : '로컬 저장소(AppState) 모드로 전환했습니다.');
+  showToast(state.firebaseConnected ? 'Firebase 설정 저장 및 클라우드 연동을 연결했습니다.' : '로컬 저장소 모드로 전환했습니다.');
 }
 
 function disconnectFirebaseSync() {
