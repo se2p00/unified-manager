@@ -1,0 +1,139 @@
+const ADMIN_EMAILS = ['se2p00@gmail.com', 'beeeean499@gmail.com'];
+
+// Initialize Firebase if not already initialized
+if (typeof firebase !== 'undefined' && !firebase.apps.length) {
+  try {
+    firebase.initializeApp({
+      apiKey: "AIzaSyDemoKey-HouseholdCenter",
+      authDomain: "household-ledger.firebaseapp.com",
+      projectId: "household-ledger"
+    });
+  } catch (e) {
+    console.error("Firebase init error:", e);
+  }
+}
+
+let currentAuthUser = null;
+
+function initGoogleAuthListener(callback) {
+  if (typeof firebase === 'undefined' || !firebase.auth) {
+    if (typeof callback === 'function') callback(null);
+    return;
+  }
+  firebase.auth().onAuthStateChanged((user) => {
+    currentAuthUser = user;
+    if (typeof callback === 'function') callback(user);
+    updateHeaderAuthUI(user);
+  });
+}
+
+function loginWithGoogle() {
+  if (typeof firebase === 'undefined' || !firebase.auth) {
+    showToast('Firebase Auth SDK가 로드되지 않았습니다.');
+    return;
+  }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  firebase.auth().signInWithPopup(provider)
+    .then((result) => {
+      const user = result.user;
+      showToast(`환영합니다, ${user.displayName || user.email}님!`);
+      checkAndReloadStateForUser(user);
+    })
+    .catch((error) => {
+      console.error("Google login error:", error);
+      showToast('로그인 실패: ' + error.message);
+    });
+}
+
+function logoutGoogle() {
+  if (typeof firebase === 'undefined' || !firebase.auth) return;
+  firebase.auth().signOut()
+    .then(() => {
+      showToast('로그아웃되었습니다. 체험용 목업 모드로 전환합니다.');
+      checkAndReloadStateForUser(null);
+    })
+    .catch((error) => {
+      showToast('로그아웃 실패: ' + error.message);
+    });
+}
+
+function isAdminUser(user) {
+  if (!user || !user.email) return false;
+  return ADMIN_EMAILS.includes(user.email.toLowerCase().trim());
+}
+
+function checkAndReloadStateForUser(user) {
+  const isAdmin = isAdminUser(user);
+  if (isAdmin) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        state = normalizeState(JSON.parse(raw));
+      } else {
+        state = normalizeState(createDefaultState());
+      }
+    } catch (e) {
+      state = normalizeState(createDefaultState());
+    }
+    state.role = 'admin';
+    showToast(`관리자 계정(${user.email})으로 인증되었습니다. 실제 데이터를 로드합니다.`);
+  } else {
+    state = normalizeState(createMockStateForGuest(user ? user.email : null));
+    state.role = 'viewer';
+    if (user) {
+      showToast(`등록되지 않은 계정(${user.email})입니다. 체험용 목업 모드로 동작합니다.`);
+    } else {
+      showToast('로그인되지 않았습니다. 체험용 목업 모드로 동작합니다.');
+    }
+  }
+  renderAll();
+}
+
+function createMockStateForGuest(email) {
+  const st = createDefaultState();
+  st.theme = state ? state.theme : 'light';
+  // Mark logs as guest mock
+  st.logs = st.logs.map(l => Object.assign({}, l, { desc: '[체험용 목업] ' + l.desc }));
+  return st;
+}
+
+function updateHeaderAuthUI(user) {
+  const badge = document.getElementById('headerRoleBadge');
+  const authBtnContainer = document.getElementById('authActionContainer');
+  
+  const isAdmin = isAdminUser(user);
+  if (user) {
+    if (isAdmin) {
+      if (badge) { badge.textContent = `관리자: ${user.email}`; badge.style.background = 'var(--primary-container)'; }
+      if (authBtnContainer) authBtnContainer.innerHTML = `<button type="button" class="btn btn-sm btn-outline" onclick="logoutGoogle()">로그아웃</button>`;
+    } else {
+      if (badge) { badge.textContent = `게스트: ${user.email} (체험)`; badge.style.background = 'var(--surface-variant)'; }
+      if (authBtnContainer) authBtnContainer.innerHTML = `<button type="button" class="btn btn-sm" onclick="loginWithGoogle()">관리자 계정 전환</button><button type="button" class="btn btn-sm btn-outline" onclick="logoutGoogle()">로그아웃</button>`;
+    }
+  } else {
+    if (badge) { badge.textContent = `체험 모드 (목업)`; badge.style.background = 'var(--surface-variant)'; }
+    if (authBtnContainer) authBtnContainer.innerHTML = `<button type="button" class="btn btn-sm" onclick="loginWithGoogle()">Google 로그인</button>`;
+  }
+}
+
+function toggleFirebaseSync() {
+  const cfg = document.querySelector('[data-ref="fbCfgTa"]');
+  const doc = document.querySelector('[data-ref="fbDocInp"]');
+  if (cfg) state.firebaseConfigText = cfg.value;
+  if (doc) state.firebaseDocId = doc.value.trim() || 'main';
+  state.firebaseConnected = !state.firebaseConnected;
+  persistState();
+  renderAll();
+  showToast(state.firebaseConnected ? 'Firebase 클라우드 연동 시뮬레이션을 연결했습니다.' : '로컬 저장소(AppState) 모드로 전환했습니다.');
+}
+
+function disconnectFirebaseSync() {
+  state.firebaseConnected = false;
+  persistState();
+  renderAll();
+  showToast('클라우드 연결을 해제했습니다.');
+}
+
+function loadFromCloudSim() {
+  showToast('최신 스냅샷을 클라우드에서 불러왔습니다.');
+}
