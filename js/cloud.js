@@ -1,17 +1,39 @@
 const ADMIN_EMAILS = ['se2p00@gmail.com', 'beeeean499@gmail.com'];
 
-// Initialize Firebase if not already initialized
-if (typeof firebase !== 'undefined' && !firebase.apps.length) {
+function getFirebaseConfig() {
   try {
-    firebase.initializeApp({
-      apiKey: "AIzaSyDemoKey-HouseholdCenter",
-      authDomain: "household-ledger.firebaseapp.com",
-      projectId: "household-ledger"
-    });
+    if (state && state.firebaseConfigText) {
+      const parsed = JSON.parse(state.firebaseConfigText);
+      if (parsed && parsed.apiKey && parsed.apiKey !== "AIzaSyDemoKey-HouseholdCenter") {
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+function initFirebaseApp() {
+  if (typeof firebase === 'undefined') return false;
+  if (firebase.apps.length) {
+    return true;
+  }
+  const cfg = getFirebaseConfig();
+  if (!cfg) {
+    return false;
+  }
+  try {
+    firebase.initializeApp(cfg);
+    return true;
   } catch (e) {
     console.error("Firebase init error:", e);
+    return false;
   }
 }
+
+// Try initial init if config exists
+try {
+  initFirebaseApp();
+} catch (e) {}
 
 let currentAuthUser = null;
 
@@ -20,16 +42,31 @@ function initGoogleAuthListener(callback) {
     if (typeof callback === 'function') callback(null);
     return;
   }
-  firebase.auth().onAuthStateChanged((user) => {
-    currentAuthUser = user;
-    if (typeof callback === 'function') callback(user);
-    updateHeaderAuthUI(user);
-  });
+  if (!initFirebaseApp()) {
+    if (typeof callback === 'function') callback(null);
+    updateHeaderAuthUI(null);
+    return;
+  }
+  try {
+    firebase.auth().onAuthStateChanged((user) => {
+      currentAuthUser = user;
+      if (typeof callback === 'function') callback(user);
+      updateHeaderAuthUI(user);
+    });
+  } catch (e) {
+    if (typeof callback === 'function') callback(null);
+    updateHeaderAuthUI(null);
+  }
 }
 
 function loginWithGoogle() {
   if (typeof firebase === 'undefined' || !firebase.auth) {
     showToast('Firebase Auth SDK가 로드되지 않았습니다.');
+    return;
+  }
+  if (!initFirebaseApp()) {
+    showToast('설정 탭에서 본인의 Firebase 프로젝트 Config JSON을 입력해 주세요. (데모 키로는 구글 로그인이 불가합니다)');
+    switchTab('settings');
     return;
   }
   const provider = new firebase.auth.GoogleAuthProvider();
@@ -46,7 +83,11 @@ function loginWithGoogle() {
 }
 
 function logoutGoogle() {
-  if (typeof firebase === 'undefined' || !firebase.auth) return;
+  if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
+    showToast('로그아웃되었습니다.');
+    checkAndReloadStateForUser(null);
+    return;
+  }
   firebase.auth().signOut()
     .then(() => {
       showToast('로그아웃되었습니다. 체험용 목업 모드로 전환합니다.');
@@ -92,7 +133,6 @@ function checkAndReloadStateForUser(user) {
 function createMockStateForGuest(email) {
   const st = createDefaultState();
   st.theme = state ? state.theme : 'light';
-  // Mark logs as guest mock
   st.logs = st.logs.map(l => Object.assign({}, l, { desc: '[체험용 목업] ' + l.desc }));
   return st;
 }
