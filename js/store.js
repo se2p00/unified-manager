@@ -95,7 +95,7 @@ function createDefaultState() {
     lastUpdated: getCurrentTimestampSec(),
     periodStart: '2026-12-15',
     periodEnd: '2027-01-14',
-        firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyAors13GZxS4Skx7BwHPZrCftA50k5Ikv8\",\n  \"authDomain\": \"unified-manager-webapp-proto.firebaseapp.com\",\n  \"projectId\": \"unified-manager-webapp-proto\",\n  \"storageBucket\": \"unified-manager-webapp-proto.firebasestorage.app\",\n  \"messagingSenderId\": \"94901343109\",\n  \"appId\": \"1:94901343109:web:73b7436920ef0e7a4faaec\",\n  \"measurementId\": \"G-KDYMMS96QH\"\n}`,
+        firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyAors13GZxS4Skx7BwHPZrCftA50k5Ikv8\",\n  \"authDomain\": \"unified-manager-webapp-proto.firebaseapp.com\",\n  \"projectId\": \"unified-manager-webapp-proto\",\n  \"storageBucket\": \"unified-manager-webapp-proto.firebasestorage.app\",\n  \"messagingSenderId\": \"94901343109\",\n  \"appId\": \"1:94901343109:web:5102102cb7fab5404faaec\",\n  \"measurementId\": \"G-9V1N3VZJSH\"\n}`,
     firebaseDocId: 'family-main-2026',
     firebaseConnected: false,
     cardOrder: {
@@ -180,7 +180,7 @@ function normalizeState(raw) {
   const def = createDefaultState();
   if (!raw || typeof raw !== 'object') return def;
   const merged = Object.assign({}, def, raw);
-  if (!merged.firebaseConfigText || merged.firebaseConfigText.includes('DemoKey') || merged.firebaseConfigText.includes('REDACTED') || merged.firebaseConfigText.length < 50) {
+  if (!merged.firebaseConfigText || merged.firebaseConfigText.includes('DemoKey') || merged.firebaseConfigText.includes('REDACTED') || merged.firebaseConfigText.includes('73b7436920ef0e7a4faaec') || merged.firebaseConfigText.length < 50) {
     merged.firebaseConfigText = def.firebaseConfigText;
   }
   if (!merged.collapsedCards || typeof merged.collapsedCards !== 'object') merged.collapsedCards = {};
