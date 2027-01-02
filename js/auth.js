@@ -13,6 +13,8 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
+  reauthenticateWithPopup,
+  reauthenticateWithRedirect,
   getRedirectResult,
   signOut,
   onAuthStateChanged
@@ -38,6 +40,12 @@ export const ADMIN_EMAILS = Object.freeze([
 ]);
 
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const DRIVE_OAUTH_SCOPES = Object.freeze([
+  "email",
+  DRIVE_FILE_SCOPE
+]);
+
+const DRIVE_REDIRECT_PENDING_KEY = "unified_drive_redirect_pending_v1";
 
 let firebaseApp = null;
 let firebaseAuth = null;
@@ -58,6 +66,7 @@ let lastOAuthAccessToken = null;
 // 확장용 플러그인 훅 (추후 Firestore 권한 조회 / 모바일 네이티브 브릿지 주입용)
 let customRoleResolver = null;
 let nativeAuthAdapter = null;
+let nativeDriveAuthAdapter = null;
 const authSubscribers = new Set();
 
 /**
@@ -154,6 +163,27 @@ export function mapFirebaseAuthError(error) {
         message: "해당 계정은 관리자에 의해 비활성화되었습니다.",
         canFallbackRedirect: false
       };
+    case "auth/operation-not-supported-in-this-environment":
+      return {
+        code,
+        title: "현재 웹뷰/환경에서 팝업·스토리지 인증이 제한됩니다",
+        message: "Acode 미리보기 또는 로컬(file://) 웹뷰에서는 Google OAuth 팝업이 차단될 수 있습니다. HTTPS 주소(GitHub Pages)를 Chrome/Safari 브라우저에서 열거나 네이티브 인증 브릿지를 사용해 주세요.",
+        canFallbackRedirect: false
+      };
+    case "auth/web-storage-unsupported":
+      return {
+        code,
+        title: "브라우저 웹 스토리지(쿠키)가 비활성화되어 있습니다",
+        message: "웹뷰 또는 브라우저 설정에서 쿠키 및 사이트 데이터(DOM Storage) 허용을 켜 주세요.",
+        canFallbackRedirect: false
+      };
+    case "auth/user-mismatch":
+      return {
+        code,
+        title: "선택한 Google 계정이 현재 로그인 계정과 다릅니다",
+        message: "현재 로그인된 계정과 동일한 계정을 선택하거나 [다른 계정으로 Drive 연결]을 이용해 주세요.",
+        canFallbackRedirect: false
+      };
     case "auth/api-key-not-valid":
     case "auth/invalid-api-key":
       return {
@@ -163,6 +193,14 @@ export function mapFirebaseAuthError(error) {
         canFallbackRedirect: false
       };
     default:
+      if (rawMessage.toLowerCase().includes("disallowed_useragent")) {
+        return {
+          code: "auth/disallowed-useragent",
+          title: "인앱 웹뷰(WebView) Google OAuth 보안 제한",
+          message: "Google 보안 정책상 임베디드 웹뷰에서는 OAuth 로그인이 제한됩니다. 시스템 브라우저(Chrome/Safari)에서 열거나 Android/iOS 네이티브 인증 어댑터를 사용해 주세요.",
+          canFallbackRedirect: false
+        };
+      }
       if (code.includes("api-key-not-valid")) {
         return {
           code,
@@ -234,9 +272,16 @@ function buildGoogleProvider(options = {}) {
   scopes.forEach((scope) => {
     if (scope) provider.addScope(scope);
   });
-  provider.setCustomParameters({
+  const customParams = {
     prompt: options.prompt || "select_account"
-  });
+  };
+  if (options.loginHint) {
+    customParams.login_hint = options.loginHint;
+  }
+  if (options.includeGrantedScopes) {
+    customParams.include_granted_scopes = "true";
+  }
+  provider.setCustomParameters(customParams);
   return provider;
 }
 
@@ -259,10 +304,6 @@ export async function loginWithGoogle(options = {}) {
     }
 
     const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential && credential.accessToken) {
-      lastOAuthAccessToken = credential.accessToken;
-    }
     if (typeof window.showToast === "function" && result.user) {
       window.showToast(`환영합니다, ${result.user.displayName || result.user.email}님!`);
     }
@@ -284,18 +325,121 @@ export function loginWithGoogleRedirect(options = {}) {
 }
 
 /**
- * 추후 Google Drive 백업(drive.file) 권한 토큰 요청용 확장 헬퍼
+ * 기존 Google 앱 로그인 세션과 분리된 Google Drive 전용 OAuth accessToken 획득 헬퍼
+ * - 범위: email 및 https://www.googleapis.com/auth/drive.file
+ * - 이미 앱에 로그인된 사용자가 있으면 reauthenticateWithPopup을 우선 사용하여 기존 세션을 교체하지 않음
+ * - 모바일/네이티브 빌드에서는 setNativeDriveAuthAdapter로 주입된 어댑터 우선 호출
  */
-export async function requestGoogleDriveToken() {
+export async function requestGoogleDriveToken(options = {}) {
+  const scopes = [...DRIVE_OAUTH_SCOPES];
+
+  if (nativeDriveAuthAdapter && typeof nativeDriveAuthAdapter.requestDriveToken === "function") {
+    const nativeRes = await nativeDriveAuthAdapter.requestDriveToken({
+      scopes,
+      forceConsent: Boolean(options.forceConsent)
+    });
+    if (nativeRes && nativeRes.accessToken) {
+      lastOAuthAccessToken = nativeRes.accessToken;
+      const payload = {
+        accessToken: nativeRes.accessToken,
+        expiresIn: Number(nativeRes.expiresIn) > 0 ? Number(nativeRes.expiresIn) : 3540,
+        obtainedAt: Date.now(),
+        email: nativeRes.email || (currentUser && currentUser.email) || "",
+        uid: (currentUser && currentUser.uid) || "",
+        scopes: Array.isArray(nativeRes.scopes) ? nativeRes.scopes : scopes,
+        source: "native-adapter"
+      };
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("unified-drive-token-received", { detail: payload }));
+      }
+      return payload;
+    }
+    throw new Error("네이티브 Drive 인증 어댑터에서 유효한 accessToken을 반환하지 않았습니다.");
+  }
+
   const { auth } = ensureFirebaseInitialized();
+  const activeUser = auth.currentUser;
+  const preferSameUser = Boolean(activeUser && activeUser.email && !options.selectAccount);
   const provider = buildGoogleProvider({
-    scopes: [DRIVE_FILE_SCOPE],
-    prompt: "consent"
+    scopes,
+    prompt: options.prompt || (options.forceConsent ? "consent" : (preferSameUser ? "consent" : "select_account")),
+    loginHint: preferSameUser ? activeUser.email : undefined,
+    includeGrantedScopes: true
   });
-  const result = await signInWithPopup(auth, provider);
+
+  if (options.useRedirect) {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(DRIVE_REDIRECT_PENDING_KEY, "1");
+      }
+    } catch (e) {}
+    if (activeUser && preferSameUser) {
+      await reauthenticateWithRedirect(activeUser, provider);
+    } else {
+      if (typeof window !== "undefined" && !activeUser) {
+        window.__unifiedPreserveMockStateOnce = true;
+      }
+      await signInWithRedirect(auth, provider);
+    }
+    return null;
+  }
+
+  let result;
+  if (activeUser && preferSameUser) {
+    try {
+      result = await reauthenticateWithPopup(activeUser, provider);
+    } catch (reauthErr) {
+      if (reauthErr && reauthErr.code === "auth/user-mismatch" && options.allowAccountSwitch) {
+        result = await signInWithPopup(auth, provider);
+      } else {
+        throw reauthErr;
+      }
+    }
+  } else {
+    if (typeof window !== "undefined" && !activeUser) {
+      window.__unifiedPreserveMockStateOnce = true;
+    }
+    try {
+      result = await signInWithPopup(auth, provider);
+    } catch (popupErr) {
+      if (typeof window !== "undefined") {
+        window.__unifiedPreserveMockStateOnce = false;
+      }
+      throw popupErr;
+    }
+  }
+
   const credential = GoogleAuthProvider.credentialFromResult(result);
-  lastOAuthAccessToken = (credential && credential.accessToken) || null;
-  return lastOAuthAccessToken;
+  const token = (credential && credential.accessToken) || null;
+  if (!token) {
+    const noTokenErr = new Error("Google OAuth 응답에서 Drive accessToken을 획득하지 못했습니다.");
+    noTokenErr.code = "drive/empty-access-token";
+    throw noTokenErr;
+  }
+
+  lastOAuthAccessToken = token;
+  const payload = {
+    accessToken: token,
+    expiresIn: 3540,
+    obtainedAt: Date.now(),
+    email: (result.user && result.user.email) || (activeUser && activeUser.email) || "",
+    uid: (result.user && result.user.uid) || (activeUser && activeUser.uid) || "",
+    scopes,
+    source: activeUser && preferSameUser ? "firebase-reauth-popup" : "firebase-popup"
+  };
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("unified-drive-token-received", { detail: payload }));
+  }
+  return payload;
+}
+
+export function clearDriveTokenHint() {
+  lastOAuthAccessToken = null;
+}
+
+export function setNativeDriveAuthAdapter(adapter) {
+  nativeDriveAuthAdapter = adapter;
 }
 
 /**
@@ -535,18 +679,47 @@ async function bootstrapAuth() {
   try {
     const { auth } = ensureFirebaseInitialized();
 
-    // 리다이렉트 로그인 복귀 시 결과 및 에러 처리
+    // 리다이렉트 로그인 및 Drive 권한 리다이렉트 복귀 시 결과 및 에러 처리
     getRedirectResult(auth)
       .then((result) => {
+        let wasDriveRedirect = false;
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            wasDriveRedirect = sessionStorage.getItem(DRIVE_REDIRECT_PENDING_KEY) === "1";
+            sessionStorage.removeItem(DRIVE_REDIRECT_PENDING_KEY);
+          }
+        } catch (e) {}
+
         if (result && result.user) {
           const cred = GoogleAuthProvider.credentialFromResult(result);
-          if (cred && cred.accessToken) lastOAuthAccessToken = cred.accessToken;
-          if (typeof window.showToast === "function") {
+          if (wasDriveRedirect && cred && cred.accessToken) {
+            lastOAuthAccessToken = cred.accessToken;
+            const payload = {
+              accessToken: cred.accessToken,
+              expiresIn: 3540,
+              obtainedAt: Date.now(),
+              email: result.user.email || "",
+              uid: result.user.uid || "",
+              scopes: [...DRIVE_OAUTH_SCOPES],
+              source: "firebase-redirect"
+            };
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("unified-drive-token-received", { detail: payload }));
+            }
+            if (typeof window.showToast === "function") {
+              window.showToast("Google Drive 백업 권한이 연결되었습니다.");
+            }
+          } else if (typeof window.showToast === "function") {
             window.showToast(`환영합니다, ${result.user.displayName || result.user.email}님!`);
           }
         }
       })
       .catch((err) => {
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            sessionStorage.removeItem(DRIVE_REDIRECT_PENDING_KEY);
+          }
+        } catch (e) {}
         console.error("[Auth] Redirect sign-in error:", err);
         lastAuthError = mapFirebaseAuthError(err);
         renderAuthUI();
@@ -573,10 +746,12 @@ const UnifiedAuthAPI = {
   FIREBASE_CONFIG,
   ADMIN_EMAILS,
   DRIVE_FILE_SCOPE,
+  DRIVE_OAUTH_SCOPES,
   loginWithGoogle,
   loginWithGoogleRedirect,
   logoutGoogle,
   requestGoogleDriveToken,
+  clearDriveTokenHint,
   getAuthSnapshot,
   onAuthChange,
   renderAuthUI,
@@ -584,6 +759,8 @@ const UnifiedAuthAPI = {
   copyCurrentUserUid,
   setCustomRoleResolver,
   setNativeAuthAdapter,
+  setNativeDriveAuthAdapter,
+  mapFirebaseAuthError,
   isRealDataAuthorized: () => Boolean(currentAccess && currentAccess.isAuthorizedRealData)
 };
 
