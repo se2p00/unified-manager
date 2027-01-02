@@ -118,15 +118,15 @@ function createDefaultState() {
       { name: '생활소모품', kind: 'supply' }
     ],
     pools: [
-      { id: 'p_ovd_1', name: '국민주거래', type: 'ovd', accountKind: 'limit', balance: -1602158, creditLimit: 2300000, parentPoolId: '', includeInBudget: false },
-      { id: 'p_vir_1', name: '입출금', type: 'syn', accountKind: 'budget', balance: 697842, creditLimit: 0, parentPoolId: 'p_ovd_1', includeInBudget: true },
-      { id: 'p_ovd_2', name: '마통계좌', type: 'ovd', accountKind: 'limit', balance: 0, creditLimit: 3000000, parentPoolId: '', includeInBudget: false },
-      { id: 'p_vir_2', name: '마통', type: 'vir', accountKind: 'budget', balance: 2000000, creditLimit: 0, parentPoolId: 'p_ovd_2', includeInBudget: false },
-      { id: 'p_sub_1', name: '토스뱅크', type: 'sub', accountKind: 'normal', balance: 53276, creditLimit: 0, parentPoolId: '', includeInBudget: true },
-      { id: 'p_pay_1', name: '토스페이머니', type: 'pay', accountKind: 'budget', balance: 2498, creditLimit: 0, parentPoolId: '', includeInBudget: true },
-      { id: 'p_pay_2', name: '네이버페이머니', type: 'pay', accountKind: 'budget', balance: 28700, creditLimit: 0, parentPoolId: '', includeInBudget: true },
-      { id: 'p_ind_1', name: '문화누리', type: 'ind', accountKind: 'external', balance: 8952, creditLimit: 0, parentPoolId: '', includeInBudget: false },
-      { id: 'p_crd_1', name: 'KB굿데이카드', type: 'crd', accountKind: 'external', balance: -126000, creditLimit: 0, parentPoolId: '', includeInBudget: false, billingStartDay: 3, billingEndDay: 2, paymentDay: 16, adjustBusinessDay: true, paymentPoolId: 'p_vir_1' }
+      { id: 'p_ovd_1', name: '국민주거래', type: 'ovd', accountKind: 'limit', balance: -1602158, creditLimit: 2300000, parentPoolId: '', includeInBudget: false, aliases: [] },
+      { id: 'p_vir_1', name: '입출금', type: 'syn', accountKind: 'budget', balance: 697842, creditLimit: 0, parentPoolId: 'p_ovd_1', includeInBudget: true, aliases: [] },
+      { id: 'p_ovd_2', name: '마통계좌', type: 'ovd', accountKind: 'limit', balance: 0, creditLimit: 3000000, parentPoolId: '', includeInBudget: false, aliases: [] },
+      { id: 'p_vir_2', name: '마통', type: 'vir', accountKind: 'budget', balance: 2000000, creditLimit: 0, parentPoolId: 'p_ovd_2', includeInBudget: false, aliases: [] },
+      { id: 'p_sub_1', name: '토스뱅크', type: 'sub', accountKind: 'normal', balance: 53276, creditLimit: 0, parentPoolId: '', includeInBudget: true, aliases: [] },
+      { id: 'p_pay_1', name: '토스페이머니', type: 'pay', accountKind: 'budget', balance: 2498, creditLimit: 0, parentPoolId: '', includeInBudget: true, aliases: [] },
+      { id: 'p_pay_2', name: '네이버페이머니', type: 'pay', accountKind: 'budget', balance: 28700, creditLimit: 0, parentPoolId: '', includeInBudget: true, aliases: [] },
+      { id: 'p_ind_1', name: '문화누리', type: 'ind', accountKind: 'external', balance: 8952, creditLimit: 0, parentPoolId: '', includeInBudget: false, aliases: [] },
+      { id: 'p_crd_1', name: 'KB굿데이카드', type: 'crd', accountKind: 'external', balance: -126000, creditLimit: 0, parentPoolId: '', includeInBudget: false, aliases: [], billingStartDay: 3, billingEndDay: 2, paymentDay: 16, adjustBusinessDay: true, paymentPoolId: 'p_vir_1' }
     ],
     logs: [
       { id: 'l1', date: '2026-12-19', time: '22:31', type: '지출', method: '토스페이머니', amount: 35900, desc: '배달의민족 · 다이어트 타코 샐러드 외 2개 (공동생활비-식사배달)', isHomecook: false },
@@ -138,7 +138,7 @@ function createDefaultState() {
       { id: 'l7', date: '2026-12-17', time: '18:49', type: '지출', method: 'KB굿데이카드', amount: 56000, desc: '우래옥 평양냉면 곱배기 2그릇 w 사빈 (공동생활비-식사배달)', isHomecook: false }
     ],
     consumptionLogs: [
-      { id: 'cl1', timestamp: '2026-12-15 19:30', itemId: 'g5', itemName: '오아시스 제주청정우유', category: '유제품', usedQty: '900ml (전량)', cost: 1920, note: '전량 소진' },
+      { id: 'cl1', timestamp: '2026-12-15 19:30', itemId: 'g5', itemName: '오아시스 제주청정우유(지난병)', category: '유제품', usedQty: '900ml (전량)', cost: 1920, note: '전량 소진' },
       { id: 'cl2', timestamp: '2026-12-14 20:15', itemId: 'g4', itemName: '한돈 뒷다리 찌개용', category: '정육', usedQty: '300g (부분)', cost: 3648, note: '김치찌개 조리' },
       { id: 'cl3', timestamp: '2026-12-13 13:10', itemId: 'g9', itemName: '우리밀 허니 카스테라', category: '신선', usedQty: '80g (전량)', cost: 1520, note: '간식 소진' }
     ],
