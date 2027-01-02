@@ -18,12 +18,15 @@
         <div class="app-subtitle time-status-bar" id="timeStatusBanner">현재 시각 --:-- · 최종 업데이트 --:--</div>
       </div>
       <div class="header-actions">
-        <div id="authActionContainer" style="display:inline-flex; gap:6px; margin-right:4px;"></div>
-        <span class="role-pill" id="headerRoleBadge">권한: 어드민</span>
+        <div id="authActionContainer" class="auth-action-group"></div>
+        <span class="role-pill" id="headerRoleBadge" data-auth-mode="mock">체험 목업 · 어드민</span>
         <button type="button" class="btn btn-sm" id="globalQuickToggleBtn" onclick="toggleGlobalQuickBar()">⚡ 간편 입력</button>
         <button type="button" class="btn btn-sm btn-outline" id="themeToggleBtn" onclick="toggleTheme()">다크모드</button>
       </div>
     </header>
+
+    <section class="auth-status-bar" id="authStatusBar" aria-label="Google 계정 로그인 상태" aria-live="polite"></section>
+    <section class="auth-error-banner" id="authErrorBanner" style="display:none;" aria-live="assertive"></section>
 
     <nav class="tab-bar" role="tablist" aria-label="주요 메뉴">
       <button type="button" class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">대시보드</button>
@@ -56,9 +59,6 @@
 
   <div class="toast" id="toastBox" role="status" aria-live="polite"></div>
 
-    <!-- Firebase App & Auth SDK (Compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="js/store.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/ui-common.js"></script>
@@ -67,5 +67,6 @@
   <script src="js/cloud.js"></script>
   <script src="js/ui-render.js"></script>
   <script src="js/main.js"></script>
+  <script type="module" src="js/auth.js"></script>
 </body>
 </html>
