@@ -98,11 +98,12 @@ function createDefaultState() {
     firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyCEypw1SU4PM2JEDq0pAd97-lTs62xQ6uk\",\n  \"authDomain\": \"gen-lang-client-0445661123.firebaseapp.com\",\n  \"projectId\": \"gen-lang-client-0445661123\",\n  \"storageBucket\": \"gen-lang-client-0445661123.firebasestorage.app\",\n  \"messagingSenderId\": \"65769781016\",\n  \"appId\": \"1:65769781016:web:1fb5395726e2a6eb2ed06d\",\n  \"measurementId\": \"G-7Z4TPQ16D4\"\n}`,
     firebaseDocId: 'family-main-2026',
     firebaseConnected: false,
+    collapsedCards: {},
     cardOrder: {
       dashboard: ['dash-kpi', 'dash-quick', 'dash-ovd', 'dash-reservations', 'dash-summaries', 'dash-expiry-groceries'],
       grocery: ['groc-overview', 'groc-reorder', 'groc-ai', 'groc-inventory'],
       analytics: ['ana-category-breakdown', 'ana-kpis', 'ana-cats', 'ana-consumption-logs'],
-      data: ['data-backup', 'data-logs', 'data-reservations', 'data-recurring', 'data-pools', 'data-groceries', 'data-schedules'],
+      data: ['data-drive-backup', 'data-backup', 'data-logs', 'data-reservations', 'data-recurring', 'data-pools', 'data-groceries', 'data-schedules'],
       settings: ['set-auth', 'set-role', 'set-firebase']
     },
     itemCategories: [
@@ -201,6 +202,11 @@ function normalizeState(raw) {
   });
   if (!merged.cardOrder.settings.includes('set-auth')) {
     merged.cardOrder.settings = ['set-auth', ...merged.cardOrder.settings];
+  }
+  if (!merged.cardOrder.data.includes('data-drive-backup')) {
+    const backupIdx = merged.cardOrder.data.indexOf('data-backup');
+    if (backupIdx >= 0) merged.cardOrder.data.splice(backupIdx, 0, 'data-drive-backup');
+    else merged.cardOrder.data.unshift('data-drive-backup');
   }
   if (!merged.cardOrder.analytics.includes('ana-category-breakdown')) {
     merged.cardOrder.analytics = ['ana-category-breakdown', ...merged.cardOrder.analytics];
