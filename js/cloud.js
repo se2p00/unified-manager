@@ -54,9 +54,16 @@ async function applyAuthSessionToStore(authSnapshot) {
       await persistState();
     }
   } else {
+    const preserveOnce = typeof window !== 'undefined' && Boolean(window.__unifiedPreserveMockStateOnce);
+    if (typeof window !== 'undefined') {
+      window.__unifiedPreserveMockStateOnce = false;
+    }
+    const wasAlreadyMock = _lastAppliedAuthKey === null || !isRealDataMode;
     isRealDataMode = false;
-    state = createMockSandboxState();
-    state.role = 'admin'; // 목업 데이터를 바탕으로 모든 조작 체험 가능 (실제 저장소에는 기록되지 않음)
+    if (!(preserveOnce && wasAlreadyMock && state && typeof state === 'object')) {
+      state = createMockSandboxState();
+      state.role = 'admin'; // 목업 데이터를 바탕으로 모든 조작 체험 가능 (실제 저장소에는 기록되지 않음)
+    }
     if (typeof syncCrdReservations === 'function') syncCrdReservations();
     if (typeof syncRecurringReservations === 'function') syncRecurringReservations();
   }
@@ -91,5 +98,12 @@ function disconnectFirebaseSync() {
 }
 
 function loadFromCloudSim() {
-  showToast('최신 스냅샷 불러오기 시뮬레이션 (추후 Firestore / Google Drive 백업 연동 영역)');
+  if (typeof switchTab === 'function') {
+    switchTab('data');
+  }
+  if (typeof window !== 'undefined' && window.UnifiedDriveBackup && typeof window.UnifiedDriveBackup.refreshBackupList === 'function') {
+    window.UnifiedDriveBackup.refreshBackupList();
+    return;
+  }
+  showToast('데이터관리 탭의 Google Drive 백업·복원 카드에서 클라우드 백업을 불러올 수 있습니다.');
 }
