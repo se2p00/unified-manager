@@ -10,6 +10,9 @@ function renderAll() {
   const roleLabels = { admin: '어드민 (전체 편집)', interactive: '인터랙티브 (조회·필터)', viewer: '뷰어 (열람 전용)' };
   const roleBadge = document.getElementById('headerRoleBadge');
   if (roleBadge) roleBadge.textContent = `권한: ${roleLabels[state.role]}`;
+  if (typeof window !== 'undefined' && window.UnifiedAuth && typeof window.UnifiedAuth.renderAuthUI === 'function') {
+    window.UnifiedAuth.renderAuthUI();
+  }
   const periodBanner = document.getElementById('periodBanner');
   const sum = computeBudgetSummary();
   if (periodBanner) {
