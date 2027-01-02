@@ -116,10 +116,29 @@ function setupDashboardPoolLongPressDrag() {
   });
 }
 
+let _authUnsubscribe = null;
+
+function bindAuthModuleSubscription() {
+  if (_authUnsubscribe) return;
+  if (typeof window !== 'undefined' && window.UnifiedAuth && typeof window.UnifiedAuth.onAuthChange === 'function') {
+    _authUnsubscribe = window.UnifiedAuth.onAuthChange((snapshot) => {
+      if (typeof applyAuthSessionToStore === 'function') {
+        applyAuthSessionToStore(snapshot);
+      }
+    });
+  }
+}
+
 async function initApp() {
-  // 보안 및 프라이버시를 위해 초기 로드시에는 무조건 게스트(목업) 모드로 시작
-  state = normalizeState(createDefaultState());
-  state.role = 'viewer';
+  // 인증 확인 전 초기 부팅 시에는 안전한 목업 샌드박스 모드로 즉시 시작 (실제 로컬 데이터 노출/덮어쓰기 방지)
+  isRealDataMode = false;
+  state = typeof createMockSandboxState === 'function'
+    ? createMockSandboxState()
+    : normalizeState(createDefaultState());
+  state.role = 'admin';
+
+  if (typeof syncCrdReservations === 'function') syncCrdReservations();
+  if (typeof syncRecurringReservations === 'function') syncRecurringReservations();
 
   applyTheme();
   setupGlobalCardLongPressDrag();
@@ -128,21 +147,9 @@ async function initApp() {
   renderAll();
   startRealtimeClock();
 
-  if (typeof initGoogleAuthListener === 'function') {
-    initGoogleAuthListener((user) => {
-      checkAndReloadStateForUser(user);
-    });
-  } else {
-    let loaded = null;
-    try {
-      const rawLocal = localStorage.getItem(STORAGE_KEY);
-      if (rawLocal) loaded = JSON.parse(rawLocal);
-    } catch (e) {}
-    if (loaded) {
-      state = normalizeState(loaded);
-      renderAll();
-    }
-  }
+  // ESM 인증 모듈(js/auth.js) 구독 연결 (모듈 로드 순서와 무관하게 안전 연결)
+  bindAuthModuleSubscription();
+  window.addEventListener('unified-auth-module-loaded', bindAuthModuleSubscription, { once: true });
 
   if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
     window.notebookAppApi.notifyAppReady();
