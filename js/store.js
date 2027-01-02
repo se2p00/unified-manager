@@ -95,7 +95,7 @@ function createDefaultState() {
     lastUpdated: getCurrentTimestampSec(),
     periodStart: '2026-12-15',
     periodEnd: '2027-01-14',
-        firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyAors13GZxS4Skx7BwHPZrCftA50k5Ikv8\",\n  \"authDomain\": \"unified-manager-webapp-proto.firebaseapp.com\",\n  \"projectId\": \"unified-manager-webapp-proto\",\n  \"storageBucket\": \"unified-manager-webapp-proto.firebasestorage.app\",\n  \"messagingSenderId\": \"94901343109\",\n  \"appId\": \"1:94901343109:web:5102102cb7fab5404faaec\",\n  \"measurementId\": \"G-9V1N3VZJSH\"\n}`,
+    firebaseConfigText: `{\n  \"apiKey\": \"AIzaSyCEypw1SU4PM2JEDq0pAd97-lTs62xQ6uk\",\n  \"authDomain\": \"gen-lang-client-0445661123.firebaseapp.com\",\n  \"projectId\": \"gen-lang-client-0445661123\",\n  \"storageBucket\": \"gen-lang-client-0445661123.firebasestorage.app\",\n  \"messagingSenderId\": \"65769781016\",\n  \"appId\": \"1:65769781016:web:1fb5395726e2a6eb2ed06d\",\n  \"measurementId\": \"G-7Z4TPQ16D4\"\n}`,
     firebaseDocId: 'family-main-2026',
     firebaseConnected: false,
     cardOrder: {
@@ -103,7 +103,7 @@ function createDefaultState() {
       grocery: ['groc-overview', 'groc-reorder', 'groc-ai', 'groc-inventory'],
       analytics: ['ana-category-breakdown', 'ana-kpis', 'ana-cats', 'ana-consumption-logs'],
       data: ['data-backup', 'data-logs', 'data-reservations', 'data-recurring', 'data-pools', 'data-groceries', 'data-schedules'],
-      settings: ['set-role', 'set-firebase']
+      settings: ['set-auth', 'set-role', 'set-firebase']
     },
     itemCategories: [
       { name: '신선', kind: 'food' },
@@ -180,17 +180,28 @@ function normalizeState(raw) {
   const def = createDefaultState();
   if (!raw || typeof raw !== 'object') return def;
   const merged = Object.assign({}, def, raw);
-  if (!merged.firebaseConfigText || merged.firebaseConfigText.includes('DemoKey') || merged.firebaseConfigText.includes('REDACTED') || merged.firebaseConfigText.includes('73b7436920ef0e7a4faaec') || merged.firebaseConfigText.length < 50) {
+  if (
+    !merged.firebaseConfigText ||
+    merged.firebaseConfigText.includes('DemoKey') ||
+    merged.firebaseConfigText.includes('REDACTED') ||
+    merged.firebaseConfigText.includes('unified-manager-webapp-proto') ||
+    merged.firebaseConfigText.includes('household-ledger') ||
+    merged.firebaseConfigText.includes('AQ.') ||
+    merged.firebaseConfigText.length < 50
+  ) {
     merged.firebaseConfigText = def.firebaseConfigText;
   }
   if (!merged.collapsedCards || typeof merged.collapsedCards !== 'object') merged.collapsedCards = {};
   if (!merged.lastUpdated || typeof merged.lastUpdated !== 'string') merged.lastUpdated = getCurrentTimestampSec();
-      if (!merged.cardOrder) merged.cardOrder = def.cardOrder;
+  if (!merged.cardOrder) merged.cardOrder = def.cardOrder;
   Object.keys(def.cardOrder).forEach(k => {
     if (!Array.isArray(merged.cardOrder[k]) || merged.cardOrder[k].length === 0) {
       merged.cardOrder[k] = def.cardOrder[k];
     }
   });
+  if (!merged.cardOrder.settings.includes('set-auth')) {
+    merged.cardOrder.settings = ['set-auth', ...merged.cardOrder.settings];
+  }
   if (!merged.cardOrder.analytics.includes('ana-category-breakdown')) {
     merged.cardOrder.analytics = ['ana-category-breakdown', ...merged.cardOrder.analytics];
   }
@@ -252,12 +263,43 @@ function touchLastUpdated() {
   }
 }
 
+// 관리자 인증 완료 시에만 true — false(목업 체험 모드)일 때는 실제 STORAGE_KEY를 덮어쓰지 않음
+let isRealDataMode = false;
+const THEME_PREF_KEY = 'unified_center_theme_pref';
+
+function createMockSandboxState() {
+  const mock = createDefaultState();
+  try {
+    const savedTheme = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_PREF_KEY) : null;
+    if (savedTheme === 'dark' || savedTheme === 'light') {
+      mock.theme = savedTheme;
+    } else if (state && (state.theme === 'dark' || state.theme === 'light')) {
+      mock.theme = state.theme;
+    }
+  } catch (e) {}
+  mock.logs = mock.logs.map(l => Object.assign({}, l, {
+    desc: l.desc.startsWith('[목업] ') ? l.desc : '[목업] ' + l.desc
+  }));
+  return normalizeState(mock);
+}
+
 async function persistState(options) {
   const skipTouch = options && options.skipTouch;
   if (!skipTouch) {
     touchLastUpdated();
     if (typeof updateTimeStatusBanner === 'function') updateTimeStatusBanner();
   }
+  try {
+    if (typeof localStorage !== 'undefined' && state && state.theme) {
+      localStorage.setItem(THEME_PREF_KEY, state.theme);
+    }
+  } catch (e) {}
+
+  // 목업(비로그인/비관리자) 모드에서는 메모리 상태만 갱신하고 실제 로컬 데이터는 보호
+  if (!isRealDataMode) {
+    return;
+  }
+
   try {
     if (typeof localStorage !== 'undefined' && state) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
