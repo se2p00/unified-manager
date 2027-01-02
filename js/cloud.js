@@ -48,33 +48,39 @@ function getFirebaseConfig() {
   return null;
 }
 
-function initFirebaseApp() {
-  if (typeof firebase === 'undefined') return false;
+function getActiveFirebaseApp() {
+  if (typeof firebase === 'undefined') return null;
   const cfg = getFirebaseConfig();
-  if (!cfg) return false;
+  if (!cfg) return null;
 
   try {
-    if (firebase.apps.length) {
-      const app = firebase.app();
-      if (!app.options || app.options.apiKey !== cfg.apiKey) {
-        app.delete().then(() => {
-          firebase.initializeApp(cfg);
-        }).catch(() => {});
+    const targetName = `app_${cfg.appId || cfg.projectId || 'default'}`;
+    const existing = firebase.apps.find(a => a.name === targetName);
+    if (existing) {
+      if (existing.options && existing.options.apiKey === cfg.apiKey) {
+        return existing;
       }
-      return true;
-    } else {
-      firebase.initializeApp(cfg);
-      return true;
+      const altName = `${targetName}_${cfg.apiKey.slice(-6)}`;
+      const altExisting = firebase.apps.find(a => a.name === altName);
+      return altExisting || firebase.initializeApp(cfg, altName);
     }
+    if (!firebase.apps.length) {
+      return firebase.initializeApp(cfg);
+    }
+    const defApp = firebase.apps[0];
+    if (defApp.options && defApp.options.apiKey === cfg.apiKey && defApp.options.appId === cfg.appId) {
+      return defApp;
+    }
+    return firebase.initializeApp(cfg, targetName);
   } catch (e) {
     console.error("Firebase init error:", e);
-    return false;
+    return firebase.apps.length ? firebase.apps[0] : null;
   }
 }
 
-try {
-  initFirebaseApp();
-} catch (e) {}
+function initFirebaseApp() {
+  return Boolean(getActiveFirebaseApp());
+}
 
 let currentAuthUser = null;
 
@@ -83,13 +89,14 @@ function initGoogleAuthListener(callback) {
     if (typeof callback === 'function') callback(null);
     return;
   }
-  if (!initFirebaseApp()) {
+  const app = getActiveFirebaseApp();
+  if (!app) {
     if (typeof callback === 'function') callback(null);
     updateHeaderAuthUI(null);
     return;
   }
   try {
-    firebase.auth().onAuthStateChanged((user) => {
+    firebase.auth(app).onAuthStateChanged((user) => {
       currentAuthUser = user;
       if (typeof callback === 'function') callback(user);
       updateHeaderAuthUI(user);
@@ -105,13 +112,14 @@ function loginWithGoogle() {
     showToast('Firebase Auth SDK가 로드되지 않았습니다.');
     return;
   }
-  if (!initFirebaseApp()) {
+  const app = getActiveFirebaseApp();
+  if (!app) {
     showToast('설정 탭의 [Firebase Config JSON] 입력란에 파이어베이스 설정을 확인해 주세요.');
     switchTab('settings');
     return;
   }
   const provider = new firebase.auth.GoogleAuthProvider();
-  firebase.auth().signInWithPopup(provider)
+  firebase.auth(app).signInWithPopup(provider)
     .then((result) => {
       const user = result.user;
       showToast(`환영합니다, ${user.displayName || user.email}님!`);
@@ -124,12 +132,13 @@ function loginWithGoogle() {
 }
 
 function logoutGoogle() {
-  if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
+  const app = getActiveFirebaseApp();
+  if (!app || typeof firebase.auth !== 'function') {
     showToast('로그아웃되었습니다.');
     checkAndReloadStateForUser(null);
     return;
   }
-  firebase.auth().signOut()
+  firebase.auth(app).signOut()
     .then(() => {
       currentAuthUser = null;
       updateHeaderAuthUI(null);
