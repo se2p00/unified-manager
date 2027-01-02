@@ -2435,17 +2435,90 @@ function resetSampleState(btn) {
     setTimeout(() => { btn.dataset.armed = 'false'; btn.textContent = '샘플 데이터 초기화'; }, 3500);
     return;
   }
-  state = createDefaultState();
+  state = (typeof isRealDataMode !== 'undefined' && isRealDataMode)
+    ? normalizeState(createDefaultState())
+    : createMockSandboxState();
   persistState();
   applyTheme();
   renderAll();
-  showToast('초기 샘플 데이터로 복원했습니다.');
+  showToast(isRealDataMode ? '초기 샘플 데이터로 복원했습니다.' : '체험용 목업 데이터를 초기 상태로 되돌렸습니다.');
+}
+
+function renderSettingsAuthCardHtml() {
+  const snap = (typeof window !== 'undefined' && window.UnifiedAuth && typeof window.UnifiedAuth.getAuthSnapshot === 'function')
+    ? window.UnifiedAuth.getAuthSnapshot()
+    : { ready: false, user: null, access: { isAuthorizedRealData: false, modeLabel: '체험 모드 (목업)' }, projectId: 'gen-lang-client-0445661123' };
+
+  const u = snap.user;
+  const isReal = Boolean(snap.access && snap.access.isAuthorizedRealData);
+
+  const statusBadge = !snap.ready
+    ? '<span class="badge badge-neutral">인증 세션 확인 중…</span>'
+    : (u
+        ? (isReal
+            ? '<span class="badge badge-ok">관리자 인증됨 · 실제 데이터 모드</span>'
+            : '<span class="badge badge-warn">일반 계정 로그인됨 · 목업 체험 모드</span>')
+        : '<span class="badge badge-neutral">비로그인 · 목업 체험 모드</span>');
+
+  const userBoxesHtml = u ? `
+    <div class="auth-detail-grid">
+      <div class="auth-detail-box">
+        <div class="auth-detail-label">이름 (Display Name)</div>
+        <div class="auth-detail-val">${escHtml(u.displayName || '이름 미설정')}</div>
+      </div>
+      <div class="auth-detail-box">
+        <div class="auth-detail-label">이메일 (Email)</div>
+        <div class="auth-detail-val">${escHtml(u.email || '-')}</div>
+      </div>
+      <div class="auth-detail-box">
+        <div class="auth-detail-label">사용자 고유 식별자 (UID)</div>
+        <div class="auth-detail-val" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.8rem;">${escHtml(u.uid)}</div>
+      </div>
+    </div>
+  ` : `
+    <div class="preview-strip" style="margin-bottom:var(--space-sm);">
+      현재 로그인되어 있지 않습니다. 비로그인 또는 미등록 계정 상태에서는 <strong>목업(샘플) 데이터</strong>로 모든 기능을 안전하게 조작해 볼 수 있으며, 등록된 관리자 Google 계정으로 로그인하면 실제 데이터가 로드·저장됩니다.
+    </div>
+  `;
+
+  const actionBtnsHtml = u ? `
+    <button type="button" class="btn btn-sm btn-sub" onclick="copyAuthUid()">UID 복사</button>
+    <button type="button" class="btn btn-sm btn-outline" onclick="loginWithGoogle({ prompt: 'select_account' })">다른 Google 계정 전환</button>
+    <button type="button" class="btn btn-sm btn-danger" onclick="logoutGoogle()">로그아웃</button>
+  ` : `
+    <button type="button" class="btn btn-sm" onclick="loginWithGoogle()">Google 계정으로 로그인</button>
+    <button type="button" class="btn btn-sm btn-sub" onclick="loginWithGoogleRedirect()">팝업 차단 시 리다이렉트 로그인</button>
+  `;
+
+  return `
+    <div class="row-between" style="margin-bottom:var(--space-sm);">
+      <div class="row" style="gap:8px;">
+        ${statusBadge}
+        <span class="muted" style="font-size:0.78rem;">프로젝트: ${escHtml(snap.projectId || 'gen-lang-client-0445661123')}</span>
+      </div>
+    </div>
+    ${userBoxesHtml}
+    <div class="row" style="gap:8px; flex-wrap:wrap;">
+      ${actionBtnsHtml}
+    </div>
+    <div class="muted" style="font-size:0.78rem; margin-top:var(--space-sm);">
+      확장 모듈(<code>js/auth.js</code>): 향후 Firestore 초대·권한 제어, Google Drive 백업(<code>drive.file</code>), Android/iOS 통합 인증 브릿지를 지원합니다.
+    </div>
+  `;
 }
 
 function renderSettingsTab() {
   const container = document.getElementById('stack-settings');
   if (!container) return;
   const cards = {};
+
+  cards['set-auth'] = wrapCard(
+    'settings',
+    'set-auth',
+    'Google 계정 & 인증 상태',
+    '관리자 로그인 시 실제 데이터 활성화 · 비로그인/게스트는 안전한 목업 체험 모드 동작',
+    renderSettingsAuthCardHtml()
+  );
 
   cards['set-role'] = wrapCard('settings', 'set-role', '권한 모드 시뮬레이션 & 가족 공유 URL', '어드민 / 인터랙티브 / 뷰어 권한별 화면 동작 즉시 테스트', `
     <div class="row">
